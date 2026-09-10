@@ -45,6 +45,8 @@ export const FRASE_ACCION: Record<string, string> = {
   compulsa_adjudicada: 'Adjudicó una compulsa a un proveedor',
   config_estudio_actualizada: 'Cambió la configuración del estudio',
   contacto_estado_cambiado: 'Cambió el estado de un proveedor en una compulsa',
+  conteo_dirigido: 'Contó en las plantas las carpinterías que faltaba contar',
+  conteo_fallido: 'No pudo contar las carpinterías en las plantas',
   conteo_llm: 'Contó carpinterías en una planta con el modelo',
   cruce_aplicado: 'Cruzó el expediente y aplicó lo que encontró',
   cruce_fallido: 'No pudo cruzar el expediente',

@@ -103,6 +103,7 @@ import { separarPaginasConTamano, type TamanoPagina } from '@/lib/pdf/split';
 import { extraerTexto } from '@/lib/pdf/texto';
 import { buscarDatosFaltantes } from '@/lib/pipeline/busqueda';
 import { claveEscala, claveEscalaRotulo } from '@/lib/pipeline/claves';
+import { contarEnPlantas } from '@/lib/pipeline/conteo';
 import { ACCION_DEDUCCION_APLICADA, aplicarCruce, expedienteDelCruce } from '@/lib/pipeline/cruce';
 import { igualJson } from '@/lib/pipeline/json';
 import { capDeAnalisis, enParalelo, type ResultadoParalelo } from '@/lib/pipeline/pool';
@@ -204,6 +205,9 @@ export const ACCION_PROCESANDO = 'lamina_procesando';
 
 /** Acción con la que queda registrado que la búsqueda dirigida no pudo correr. */
 export const ACCION_BUSQUEDA_FALLIDA = 'busqueda_fallida';
+
+/** Acción con la que queda registrado que el conteo dirigido no pudo correr. */
+export const ACCION_CONTEO_FALLIDO = 'conteo_fallido';
 
 /** Acción con la que queda registrado que el cruce del expediente no pudo correr. */
 export const ACCION_CRUCE_FALLIDO = 'cruce_fallido';
@@ -353,6 +357,15 @@ export interface DepsPipeline {
     obraId: string,
     deps: { db: Db; storage: StorageAdapter; relecturas?: readonly RelecturaPedida[] },
   ) => Promise<unknown>;
+  /**
+   * El conteo dirigido (§3.4) que corre pegado a la búsqueda, con toda la obra
+   * analizada y la bandeja ya abierta: cuenta en las plantas las carpinterías
+   * que quedaron en una unidad supuesta. Default: `contarEnPlantas`.
+   *
+   * Misma clase de costura que `buscar`: existe para poder contar las llamadas
+   * y ejercitar el camino de "el conteo se cayó" sin salir a la red.
+   */
+  contar?: (obraId: string, deps: { db: Db; storage: StorageAdapter }) => Promise<unknown>;
 }
 
 interface Entorno {
@@ -363,6 +376,7 @@ interface Entorno {
   recomputar: NonNullable<DepsPipeline['recomputar']>;
   resumen: boolean;
   buscar: NonNullable<DepsPipeline['buscar']>;
+  contar: NonNullable<DepsPipeline['contar']>;
 }
 
 async function resolver(deps: DepsPipeline): Promise<Entorno> {
@@ -374,6 +388,7 @@ async function resolver(deps: DepsPipeline): Promise<Entorno> {
     recomputar: deps.recomputar ?? recomputarObra,
     resumen: deps.resumen ?? true,
     buscar: deps.buscar ?? buscarDatosFaltantes,
+    contar: deps.contar ?? contarEnPlantas,
   };
 }
 
@@ -731,6 +746,11 @@ export async function procesarDocumento(
   // --- 4. Relectura dirigida -------------------------------------------------
   await marcarFase({ fase: 'relectura', total: relecturas.length });
   await buscarTolerante(entorno, obra.id, relecturas);
+  // El conteo va **pegado a la búsqueda y antes del recompute final**, y el
+  // orden importa: lo que escribe es un dato de obra que solo entra a la
+  // planilla cuando el rubro vuelve a correr. Corriéndolo después, la cantidad
+  // contada esperaría hasta el recompute siguiente.
+  await contarTolerante(entorno, obra.id);
 
   // --- 5. Cierre: cómputo final, qué cambió y resumen ------------------------
   await recomputarObraTolerante(entorno, obra.id, fallos);
@@ -808,6 +828,7 @@ export async function reintentarCruce(
 
   await marcarFase({ fase: 'relectura', total: relecturas.length });
   await buscarTolerante(entorno, obra.id, relecturas);
+  await contarTolerante(entorno, obra.id);
 
   await recomputarObraTolerante(entorno, obra.id, fallos);
   await resumirTolerante(db, obra.id);
@@ -1462,6 +1483,28 @@ async function buscarTolerante(
     await auditarAgente(obraId, ACCION_BUSQUEDA_FALLIDA, `obras:${obraId}`, {
       errorDetalle: detalleDeError(error),
       motivo: 'El documento se analizó y se computó bien; la búsqueda dirigida no corrió.',
+    });
+  }
+}
+
+/**
+ * El conteo dirigido, envuelto igual que la búsqueda: **no** entra a `fallos`.
+ *
+ * Un conteo que no corre no deja la obra a medias — las carpinterías que no se
+ * pudieron contar siguen computando una unidad `supuesto` con su aviso en la
+ * bandeja, que es exactamente el estado anterior a esta pasada—, así que no
+ * corresponde teñir el análisis entero de "terminó con problemas". Queda su
+ * fila de auditoría, que es donde se lo busca.
+ */
+async function contarTolerante(entorno: Entorno, obraId: string): Promise<void> {
+  try {
+    await entorno.contar(obraId, { db: entorno.db, storage: entorno.storage });
+  } catch (error) {
+    await auditarAgente(obraId, ACCION_CONTEO_FALLIDO, `obras:${obraId}`, {
+      errorDetalle: detalleDeError(error),
+      motivo:
+        'El documento se analizó y se computó bien; las carpinterías que quedaron en una unidad ' +
+        'supuesta no se pudieron contar en las plantas.',
     });
   }
 }
