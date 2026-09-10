@@ -25,16 +25,19 @@ import { setDbForTests, type Db } from '@/db/client';
 import {
   auditoria,
   computoItems,
+  deducciones,
   entidades,
   estudios,
   hallazgos,
   laminas,
   obras,
   usuarios,
+  type Deduccion,
   type Hallazgo,
   type Lamina,
 } from '@/db/schema';
 import type { BusquedaProvider } from '@/lib/analysis/busqueda-tipos';
+import { rechazarDeduccion } from '@/lib/deduccion/persistencia';
 import { UMBRAL_CONFIANZA } from '@/lib/hallazgos/taxonomia';
 import {
   ACCION_APLICADA,
@@ -45,6 +48,7 @@ import {
   huellaDocumentacion,
   laminasCandidatas,
   MAX_LAMINAS_POR_BUSQUEDA,
+  REGLA_BUSQUEDA,
 } from '@/lib/pipeline/busqueda';
 import { procesarDocumento, subirDocumento } from '@/lib/pipeline/procesar';
 import { recomputarObra } from '@/lib/pipeline/recomputar';
@@ -92,12 +96,26 @@ function laminasDeLaObra(): Promise<Lamina[]> {
     .orderBy(laminas.numeroPagina);
 }
 
+/**
+ * Los ítems **activos** de la obra. El filtro por estado no es cosmético: el
+ * recompute no borra un ítem que dejó de computarse, lo anula, así que sin él un
+ * ítem revertido sigue apareciendo acá para siempre.
+ */
 function itemsDeLaObra(): Promise<Array<{ claveItem: string; origen: string }>> {
   return db
     .select({ claveItem: computoItems.claveItem, origen: computoItems.origen })
     .from(computoItems)
-    .where(eq(computoItems.obraId, obraId))
+    .where(and(eq(computoItems.obraId, obraId), eq(computoItems.estado, 'activo')))
     .orderBy(computoItems.claveItem);
+}
+
+/** Las deducciones de la obra, en orden estable por campo. */
+function deduccionesDeLaObra(): Promise<Deduccion[]> {
+  return db
+    .select()
+    .from(deducciones)
+    .where(eq(deducciones.obraId, obraId))
+    .orderBy(deducciones.campo);
 }
 
 function todaLaAuditoria(): Promise<Array<{ accion: string; targetRef: string | null }>> {
@@ -219,7 +237,7 @@ describe('buscarDatosFaltantes', () => {
     });
   });
 
-  it('una propuesta por debajo del umbral NO escribe el dato en la entidad (P4)', async () => {
+  it('una propuesta por debajo del umbral no entra al cómputo por ningún lado (P4)', async () => {
     await buscarDatosFaltantes(obraId, {
       db,
       storage,
@@ -243,6 +261,8 @@ describe('buscarDatosFaltantes', () => {
     const [fp01] = await db.select().from(entidades).where(eq(entidades.obraId, obraId));
     expect(fp01.atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
     expect(fp01.confianza).toBe(0.9);
+    // Ni entidad ni deducción: lo que no llega al umbral se pregunta.
+    expect(await deduccionesDeLaObra()).toEqual([]);
   });
 
   it('audita la corrida', async () => {
@@ -734,6 +754,16 @@ describe('escribirPropuesta · el UPDATE condicional', () => {
  * provenance que produce el sistema —lámina, recuadro y confianza— y era la
  * única familia que quedaba afuera de la regla de F5: lo que tiene fuente entra
  * marcado y reversible.
+ *
+ * **Marcado y reversible es la mitad del contrato, y es la que casi se pierde.**
+ * La primera versión de esto escribía el dato en `entidades.atributos_json` —el
+ * camino de `validarDeduccion`, o sea el de la confirmación de una persona— y
+ * así el número entraba al cómputo sin marca de origen, sin aparecer en la
+ * solapa «Para revisar» y sin ninguna fila que rechazar para deshacerlo. Ahora
+ * deja una **deducción validada sin validador**, igual que el cruce: el overlay
+ * la aplica, la solapa la lista y `rechazarDeduccion` la revierte. Los tests de
+ * abajo cubren las tres cosas por separado, porque las tres se pueden romper por
+ * separado.
  */
 describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
   /** Un provider que contesta las dos medidas de FP01 con la confianza que se le pida. */
@@ -769,7 +799,12 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
       .then(([fila]) => fila);
   }
 
-  it('escribe el ancho y el alto en la entidad, con la lámina donde los leyó', async () => {
+  /** El actor que decide en la bandeja: rechazar es de `colaborador` para arriba. */
+  function actor(): { usuarioId: string; email: string; rol: 'titular' } {
+    return { usuarioId, email: 'arq@estudiosur.ar', rol: 'titular' };
+  }
+
+  it('deja una deducción validada por campo, sin validador y con la lámina donde la leyó', async () => {
     const resultado = await buscarDatosFaltantes(obraId, { db, storage });
 
     expect(resultado).toEqual({
@@ -782,17 +817,30 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
 
     const [, det00] = await laminasDeLaObra();
     const entidad = await fp01();
-    expect(entidad.atributosJson).toEqual({
-      tag: 'FP01',
-      tipologia: 'puerta',
-      anchoM: 0.9,
-      altoM: 2.05,
-    });
-    // P1: el dato y de dónde salió son la misma cosa.
-    expect(entidad.fuentesJson).toContainEqual({
-      laminaId: det00.id,
-      bbox: [0.1, 0.3, 0.3, 0.04],
-    });
+    const filas = await deduccionesDeLaObra();
+
+    expect(filas.map((fila) => fila.campo)).toEqual(['altoM', 'anchoM']);
+    for (const fila of filas) {
+      expect(fila.entidadId).toBe(entidad.id);
+      expect(fila.regla).toBe(REGLA_BUSQUEDA);
+      // Las dos marcas de «lo decidió el sistema»: es lo que hace que el overlay
+      // la aplique, que la solapa «Para revisar» la liste y que se pueda
+      // rechazar.
+      expect(fila.estado).toBe('validada');
+      expect(fila.validadoPor).toBeNull();
+      expect(fila.confianza).toBe(0.85);
+      // P1: el dato y de dónde salió son la misma cosa.
+      expect(fila.fuentesJson).toEqual([{ laminaId: det00.id, bbox: [0.1, 0.3, 0.3, 0.04] }]);
+    }
+    expect(filas.map((fila) => fila.valorJson)).toEqual([{ altoM: 2.05 }, { anchoM: 0.9 }]);
+  });
+
+  it('NO escribe el atributo de la entidad: escribirlo sería la firma de una persona', async () => {
+    await buscarDatosFaltantes(obraId, { db, storage });
+
+    // El dato se computa por el overlay del recompute, no porque esté acá. Si
+    // estuviera acá, rechazar la deducción no lo sacaría del cómputo.
+    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
   });
 
   it('cierra la consulta con la respuesta automática y SIN quién la resolvió', async () => {
@@ -814,17 +862,20 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect(consulta?.valorPropuestoJson).toBeNull();
   });
 
-  it('el ítem se computa: la abertura deja de ser una pregunta', async () => {
+  it('el ítem se computa y sale marcado como deducido, no como si estuviera escrito', async () => {
     expect(await itemsDeLaObra()).toEqual([]);
 
     await buscarDatosFaltantes(obraId, { db, storage });
 
     const items = await itemsDeLaObra();
-    expect(items.length).toBeGreaterThan(0);
-    expect(items.some((item) => item.claveItem.includes('FP01'))).toBe(true);
+    const fp01Items = items.filter((item) => item.claveItem.includes('FP01'));
+    expect(fp01Items.length).toBeGreaterThan(0);
+    // El origen es la marca que ve el arquitecto en la planilla: un ítem que el
+    // sistema completó no puede verse igual que uno que la lámina acota.
+    expect(fp01Items.every((item) => item.origen === 'deducido')).toBe(true);
   });
 
-  it('audita la escritura en la entidad y el cierre de la consulta', async () => {
+  it('audita la deducción aplicada y el cierre de la consulta', async () => {
     await buscarDatosFaltantes(obraId, { db, storage });
     const entidad = await fp01();
 
@@ -832,9 +883,14 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect(filas.filter((f) => f.accion === ACCION_APLICADA)).toEqual([
       { accion: ACCION_APLICADA, targetRef: `hallazgos:${CLAVE}` },
     ]);
-    expect(filas.filter((f) => f.accion === 'entidad_actualizada')).toEqual([
-      { accion: 'entidad_actualizada', targetRef: `entidades:${entidad.id}` },
-    ]);
+    expect(
+      filas
+        .filter((f) => f.accion === 'deduccion_aplicada')
+        .map((f) => f.targetRef)
+        .sort(),
+    ).toEqual([`deducciones:${entidad.id}.altoM`, `deducciones:${entidad.id}.anchoM`]);
+    // Ya no se toca la entidad, así que no hay nada que auditar sobre ella.
+    expect(filas.filter((f) => f.accion === 'entidad_actualizada')).toEqual([]);
     // Aplicar no es proponer: no hay fila de propuesta.
     expect(filas.filter((f) => f.accion === 'hallazgo_valor_propuesto')).toEqual([]);
   });
@@ -857,8 +913,8 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
       origen: 'busqueda_dirigida',
     });
 
-    const entidad = await fp01();
-    expect(entidad.atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
+    expect(await deduccionesDeLaObra()).toEqual([]);
+    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
   });
 
   it('justo en el umbral aplica', async () => {
@@ -869,7 +925,9 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     });
 
     expect(resultado.aplicados).toBe(1);
-    expect((await fp01()).atributosJson.anchoM).toBe(0.9);
+    const filas = await deduccionesDeLaObra();
+    expect(filas.map((fila) => fila.confianza)).toEqual([UMBRAL_CONFIANZA, UMBRAL_CONFIANZA]);
+    expect(filas.map((fila) => fila.valorJson)).toEqual([{ altoM: 2.05 }, { anchoM: 0.9 }]);
   });
 
   it('una consulta de dos campos con UNO encontrado no se cierra: se propone entera o nada', async () => {
@@ -888,7 +946,7 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     const consulta = await hallazgoPorClave(CLAVE);
     expect(consulta?.estado).toBe('abierto');
     expect(consulta?.valorPropuestoJson).toMatchObject({ valores: { anchoM: 0.9 } });
-    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
+    expect(await deduccionesDeLaObra()).toEqual([]);
   });
 
   it('un campo fuera de CAMPOS_DEDUCIBLES no se aplica nunca (RF-506)', async () => {
@@ -923,13 +981,14 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect(resultado.aplicados).toBe(0);
     expect(resultado.propuestos).toBe(1);
     expect((await hallazgoPorClave(CLAVE))?.estado).toBe('abierto');
-    expect((await fp01()).atributosJson.material).toBeUndefined();
+    expect(await deduccionesDeLaObra()).toEqual([]);
   });
 
   it('aplicar dos veces la misma búsqueda no deja diffs fantasma ni auditoría duplicada', async () => {
     await buscarDatosFaltantes(obraId, { db, storage });
     const entidad = await fp01();
     const consulta = await hallazgoPorClave(CLAVE);
+    const filas = await deduccionesDeLaObra();
     const antes = await todaLaAuditoria();
 
     const segunda = await buscarDatosFaltantes(obraId, { db, storage });
@@ -943,7 +1002,53 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     });
     expect(await fp01()).toEqual(entidad);
     expect(await hallazgoPorClave(CLAVE)).toEqual(consulta);
+    expect(await deduccionesDeLaObra()).toEqual(filas);
     expect((await todaLaAuditoria()).length).toBe(antes.length);
+  });
+
+  it('rechazarla la saca del cómputo y reabre la consulta', async () => {
+    // Es la propiedad que se había perdido: lo que aplica el sistema tiene que
+    // poder deshacerse desde la solapa «Para revisar», y el hueco tiene que
+    // volver a la bandeja.
+    await buscarDatosFaltantes(obraId, { db, storage });
+    expect((await itemsDeLaObra()).some((item) => item.claveItem.includes('FP01'))).toBe(true);
+
+    for (const fila of await deduccionesDeLaObra()) {
+      const salida = await rechazarDeduccion({ obraId, deduccionId: fila.id }, actor());
+      expect(salida).toEqual({ ok: true });
+    }
+
+    expect((await deduccionesDeLaObra()).map((fila) => fila.estado)).toEqual([
+      'rechazada',
+      'rechazada',
+    ]);
+    expect((await itemsDeLaObra()).some((item) => item.claveItem.includes('FP01'))).toBe(false);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.respuestaJson).toBeNull();
+  });
+
+  it('lo que el arquitecto rechazó no se vuelve a aplicar: la corrida siguiente propone', async () => {
+    // Sin este chequeo el rechazo no duraba ni hasta el documento siguiente: la
+    // consulta se reabre al rechazar, y la búsqueda la volvía a cerrar sola.
+    await buscarDatosFaltantes(obraId, { db, storage });
+    for (const fila of await deduccionesDeLaObra()) {
+      await rechazarDeduccion({ obraId, deduccionId: fila.id }, actor());
+    }
+
+    const resultado = await buscarDatosFaltantes(obraId, { db, storage });
+
+    expect(resultado.aplicados).toBe(0);
+    expect(resultado.propuestos).toBe(1);
+    expect((await deduccionesDeLaObra()).map((fila) => fila.estado)).toEqual([
+      'rechazada',
+      'rechazada',
+    ]);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.valorPropuestoJson).toMatchObject({ valores: { anchoM: 0.9, altoM: 2.05 } });
   });
 
   it('si el dato se cae, el recompute reabre la consulta que cerró la búsqueda', async () => {
@@ -952,11 +1057,7 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     await buscarDatosFaltantes(obraId, { db, storage });
     expect((await hallazgoPorClave(CLAVE))?.estado).toBe('respondido');
 
-    const entidad = await fp01();
-    await db
-      .update(entidades)
-      .set({ atributosJson: { tag: 'FP01', tipologia: 'puerta' } })
-      .where(eq(entidades.id, entidad.id));
+    await db.delete(deducciones).where(eq(deducciones.obraId, obraId));
     await recomputarObra(obraId, { db });
 
     const consulta = await hallazgoPorClave(CLAVE);
@@ -964,7 +1065,7 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect(consulta?.respuestaJson).toBeNull();
   });
 
-  it('no le pisa la entidad al arquitecto que contestó mientras la corrida estaba en vuelo', async () => {
+  it('no aplica nada si el arquitecto contestó mientras la corrida estaba en vuelo', async () => {
     const consulta = await hallazgoPorClave(CLAVE);
 
     const resultado = await buscarDatosFaltantes(obraId, {
@@ -995,6 +1096,8 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect(resultado.aplicados).toBe(0);
     const despues = await hallazgoPorClave(CLAVE);
     expect(despues?.resueltoPor).toBe(usuarioId);
+    expect(await deduccionesDeLaObra()).toEqual([]);
     expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
   });
+
 });

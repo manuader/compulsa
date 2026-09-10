@@ -546,15 +546,21 @@ async function aplicarCompletados(
 }
 
 /**
- * `true` si la fila la decidió una persona y el cruce no la puede tocar.
+ * `true` si la fila la decidió una persona y el pipeline no la puede tocar.
  *
  * Una `rechazada` es una decisión suya. Una `validada` **con** `validado_por`
  * también. Una `validada` sin `validado_por` la escribió el sistema (este mismo
- * cruce, o una medición gráfica), y esa sí se puede poner al día. Una
- * `propuesta` está esperando revisión: el cruce la reemplaza por su lectura, que
- * viene con fuente y por encima del umbral.
+ * cruce, una medición gráfica, la búsqueda dirigida), y esa sí se puede poner al
+ * día. Una `propuesta` está esperando revisión: el cruce la reemplaza por su
+ * lectura, que viene con fuente y por encima del umbral.
+ *
+ * La comparte la **búsqueda dirigida** (`busqueda.ts`, §3.1), que necesita la
+ * misma línea por un motivo más filoso: si volviera a aplicar una deducción que
+ * el arquitecto acaba de rechazar, el rechazo no duraría hasta la corrida
+ * siguiente. Una sola definición de "esto ya lo decidió una persona" es lo que
+ * evita que las dos familias la interpreten distinto.
  */
-function esDecidida(fila: Deduccion): boolean {
+export function esDecidida(fila: Deduccion): boolean {
   if (fila.estado === 'rechazada') return true;
   return fila.estado === 'validada' && fila.validadoPor !== null;
 }

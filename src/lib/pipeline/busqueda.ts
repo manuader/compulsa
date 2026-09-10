@@ -31,18 +31,32 @@
  *     Eso era una incoherencia, no un principio.
  *
  *     Así que con `confianza >= UMBRAL_CONFIANZA` (0,50) el dato **se aplica**:
- *     baja a la entidad por el mismo camino que `validarDeduccion`
- *     (`escribirValoresEnEntidad`), la consulta se cierra con la respuesta
- *     automática y todo queda auditado. Por debajo del umbral sigue siendo una
- *     propuesta, exactamente como antes.
+ *     nace una fila en `deducciones` con `estado: 'validada'` y `validado_por:
+ *     null`, la consulta se cierra con la respuesta automática y todo queda
+ *     auditado. Por debajo del umbral sigue siendo una propuesta, exactamente
+ *     como antes.
+ *
+ *     **Una deducción, y no el atributo de la entidad.** La primera versión de
+ *     esto escribía `entidades.atributos_json` por el camino de
+ *     `validarDeduccion`, y esa es la trampa que documenta la regla 3 del
+ *     CLAUDE.md: ese es el camino de **la confirmación de una persona**, y un
+ *     dato que entra por ahí queda sin marca y sin vuelta atrás — no aparece en
+ *     la solapa «Para revisar» (que lista `deducciones` auto-validadas, datos de
+ *     obra e ítems `inferido`) y `rechazarDeduccion` no tiene fila sobre la cual
+ *     operar. Con la fila, las tres propiedades salen gratis y de máquinas que ya
+ *     existen: el overlay de `aplicarDeduccionesValidadas` la aplica y el ítem
+ *     sale `origen: 'deducido'`; la solapa la lista por `validado_por IS NULL`;
+ *     y rechazarla la revierte y **reabre el faltante**. Es exactamente lo que
+ *     hacen el cruce (`cruce.ts`, los `completados`) y las reglas deterministas.
  *
  *     **P4 no se movió, se movió el umbral.** Lo que entra tiene fuente
  *     (`propuesta.fuente`: lámina + bbox, si no, no entra), está dentro de
  *     `CAMPOS_DEDUCIBLES` (RF-506: nada estructural ni de seguridad), es una
- *     medida positiva, y **no pisa** un valor ya cargado. Y un **dato de obra**
- *     (`targetDato`) sigue siendo propuesta: aplicarlo es escribir `datos_obra`
- *     —otra tabla, con su propio `definido_por` y su propio camino de rechazo—,
- *     no un atributo de una entidad.
+ *     medida positiva, **no pisa** un valor ya cargado y **no pisa una decisión
+ *     de una persona**: una deducción `rechazada`, o `validada` con firma, deja
+ *     la consulta en propuesta. Y un **dato de obra** (`targetDato`) sigue
+ *     siendo propuesta: aplicarlo es escribir `datos_obra` —otra tabla, con su
+ *     propio `definido_por` y su propio camino de rechazo—, no una deducción.
  *  2. **Una llamada por lámina, y se corta apenas alcanza.** Las candidatas van
  *     ordenadas con las planillas primero —que es donde vive la tabla de
  *     carpinterías— y el loop frena cuando no queda ningún campo pendiente. En
@@ -83,13 +97,16 @@ import { and, eq, isNull } from 'drizzle-orm';
 
 import { getDb, type Db } from '@/db/client';
 import {
+  deducciones,
   documentos,
   entidades,
   hallazgos,
   laminas,
   obras,
+  type Deduccion,
   type Entidad,
   type Hallazgo,
+  type NuevaDeduccion,
 } from '@/db/schema';
 import {
   esCampoDeMedida,
@@ -102,7 +119,6 @@ import type { RelecturaPedida } from '@/lib/analysis/cruce-tipos';
 import { registrarAuditoria } from '@/lib/audit';
 import type { EntidadPersistida } from '@/lib/computo/engine';
 import { esCampoDeducible } from '@/lib/deduccion/motor';
-import { escribirValoresEnEntidad } from '@/lib/deduccion/persistencia';
 import { camposDelTarget } from '@/lib/hallazgos/target';
 import {
   CAMPO_DATO_OBRA,
@@ -111,6 +127,7 @@ import {
   UMBRAL_CONFIANZA,
 } from '@/lib/hallazgos/taxonomia';
 import { PREFIJO_ESCALA, PREFIJO_VERIFICACION } from '@/lib/pipeline/claves';
+import { ACCION_DEDUCCION_APLICADA, esDecidida } from '@/lib/pipeline/cruce';
 import { igualJson } from '@/lib/pipeline/json';
 import {
   ACTOR_PIPELINE,
@@ -122,6 +139,7 @@ import {
 import { getStorage, type StorageAdapter } from '@/lib/storage/index';
 import {
   zValorPropuesto,
+  type Fuente,
   type LaminaIndice,
   type LaminaInput,
   type MarcaBusqueda,
@@ -168,6 +186,16 @@ export const ACCION_SIN_RESULTADO = 'hallazgo_sin_resultado';
 
 /** Acción de auditoría de cada consulta que la búsqueda **aplicó** y cerró sola. */
 export const ACCION_APLICADA = 'hallazgo_aplicado';
+
+/**
+ * La regla con la que la búsqueda firma cada deducción que aplica.
+ *
+ * No entra en `PRIORIDAD_REGLAS` ni en `FACTOR_POR_REGLA` (`deduccion/motor.ts`):
+ * esas son las cinco reglas **documentales** del §11, que combinan entidades y
+ * pagan un factor por hacerlo. Esta no combina nada — **lee** un número escrito
+ * en una lámina— y su confianza es la de esa lectura, igual que la del cruce.
+ */
+export const REGLA_BUSQUEDA = 'busqueda_dirigida' as const;
 
 // ---------------------------------------------------------------------------
 // Contratos
@@ -220,13 +248,14 @@ export interface ResultadoBusqueda {
    * Son los que **no** alcanzaron el umbral, o los que lo alcanzaron pero no
    * podían aplicarse: falta alguno de los campos que la consulta pide (se
    * responde entera o no se responde), el campo está fuera de
-   * `CAMPOS_DEDUCIBLES`, o la entidad ya tiene otro valor cargado.
+   * `CAMPOS_DEDUCIBLES`, la entidad ya tiene otro valor cargado, o el arquitecto
+   * ya rechazó (o validó a mano) la deducción de ese campo.
    */
   propuestos: number;
   /**
-   * Objetivos que se **aplicaron**: el dato bajó a la entidad y la consulta se
-   * cerró sola (§3.1). Disjunto de `propuestos`: un objetivo o se aplica o se
-   * propone, nunca las dos cosas.
+   * Objetivos que se **aplicaron**: quedó una deducción `validada` con el dato y
+   * la consulta se cerró sola (§3.1). Disjunto de `propuestos`: un objetivo o se
+   * aplica o se propone, nunca las dos cosas.
    */
   aplicados: number;
   /**
@@ -742,7 +771,7 @@ export async function escribirPropuesta(
  * **dónde** se corrige.
  */
 export const NOTA_APLICADA =
-  'La búsqueda dirigida lo encontró en la documentación y lo aplicó: si está mal, corregilo en la planilla.';
+  'La búsqueda dirigida lo encontró en la documentación y lo aplicó: si está mal, revertilo desde «Para revisar».';
 
 /**
  * La entidad a la que apunta la consulta, con la obra en el `where` (RNF-4).
@@ -761,7 +790,7 @@ async function entidadDeLaObra(
 }
 
 /**
- * Los valores de una propuesta que se pueden **aplicar** sobre la entidad, o
+ * Los valores de una propuesta que se pueden **aplicar** como deducción, o
  * `null` si esta consulta se contesta proponiendo.
  *
  * Es el portero de §3.1 y cada condición tapa un agujero distinto:
@@ -787,11 +816,20 @@ async function entidadDeLaObra(
  *    si alguien escribió otro número mientras la corrida volaba, decide una
  *    persona, no el modelo.
  */
+export interface Aplicable {
+  /** `campo → valor`, en el orden en que la consulta los pide. */
+  valores: Record<string, number>;
+  /** La de la lectura, ya verificada contra el umbral. */
+  confianza: number;
+  /** La lámina + bbox donde se leyó (P1). Siempre al menos una. */
+  fuentes: Fuente[];
+}
+
 export function valoresAplicables(
   propuesta: ValorPropuesto,
   campos: readonly string[],
   entidad: Pick<Entidad, 'tipo' | 'atributosJson'>,
-): Record<string, number> | null {
+): Aplicable | null {
   if (propuesta.fuente === undefined) return null;
   if (propuesta.confianza === undefined || propuesta.confianza < UMBRAL_CONFIANZA) return null;
   if (campos.length === 0) return null;
@@ -812,7 +850,116 @@ export function valoresAplicables(
     valores[campo] = numero;
   }
 
-  return valores;
+  return { valores, confianza: propuesta.confianza, fuentes: [propuesta.fuente] };
+}
+
+// ---------------------------------------------------------------------------
+// La fila que aplica el dato: una deducción validada, como el cruce
+// ---------------------------------------------------------------------------
+
+/** Lo que se escribe en `deducciones`, sin lo que pone la base. */
+type ValoresDeduccion = Omit<NuevaDeduccion, 'id' | 'createdAt'>;
+
+/**
+ * Las deducciones que ya existen para esos campos de esa entidad, por campo.
+ *
+ * Se leen **antes** de cerrar la consulta porque una de ellas puede prohibir la
+ * aplicación entera (`esDecidida`), y cerrar una consulta que después no se va a
+ * responder es exactamente el error que este módulo evita en todos los otros
+ * lados.
+ */
+async function deduccionesDeLaEntidad(
+  db: Db,
+  obraId: string,
+  entidadId: string,
+): Promise<Map<string, Deduccion>> {
+  const filas = await db
+    .select()
+    .from(deducciones)
+    .where(and(eq(deducciones.obraId, obraId), eq(deducciones.entidadId, entidadId)));
+  return new Map(filas.map((fila) => [fila.campo, fila]));
+}
+
+/**
+ * La fila con la que la búsqueda aplica un campo (§3.2).
+ *
+ * `estado: 'validada'` con `validado_por: null` es la firma de "lo decidió el
+ * sistema": el overlay del recompute la aplica, la solapa «Para revisar» la
+ * lista y `rechazarDeduccion` la deshace. Los tres comportamientos salen de esas
+ * dos columnas, y por eso van explícitas aunque `validado_por` ya sea nulo por
+ * default.
+ */
+function filaDeBusqueda(
+  obraId: string,
+  entidadId: string,
+  campo: string,
+  valor: number,
+  aplicable: Aplicable,
+): ValoresDeduccion {
+  return {
+    obraId,
+    entidadId,
+    campo,
+    regla: REGLA_BUSQUEDA,
+    fuentesJson: aplicable.fuentes,
+    // `{ [campo]: valor }`: el contrato de la columna (`src/db/schema.ts`), que
+    // es lo que `aplicarDeduccionesValidadas` mergea sobre la entidad.
+    valorJson: { [campo]: valor },
+    confianza: aplicable.confianza,
+    estado: 'validada',
+    validadoPor: null,
+  };
+}
+
+/** Nada cambió ⇒ ni `UPDATE` ni línea de auditoría (idempotencia). */
+function sinCambios(previa: Deduccion, fila: ValoresDeduccion): boolean {
+  return (
+    previa.regla === fila.regla &&
+    previa.estado === 'validada' &&
+    previa.validadoPor === null &&
+    previa.confianza === fila.confianza &&
+    igualJson(previa.valorJson, fila.valorJson) &&
+    igualJson(previa.fuentesJson, fila.fuentesJson)
+  );
+}
+
+/**
+ * Escribe las deducciones de una consulta aplicada y devuelve **qué campos**
+ * cambiaron, para auditarlos uno por uno.
+ *
+ * Los altas van en un solo `INSERT` con todas las filas: la consulta se responde
+ * entera, así que también se escribe entera o no se escribe. Sin eso, un fallo
+ * entre el ancho y el alto dejaba la consulta cerrada con la mitad del dato
+ * puesto — y aunque el recompute repara eso (reabre el faltante), no hay motivo
+ * para producirlo pudiendo no hacerlo.
+ */
+async function escribirDeducciones(
+  db: Db,
+  obraId: string,
+  entidadId: string,
+  aplicable: Aplicable,
+  previas: ReadonlyMap<string, Deduccion>,
+): Promise<string[]> {
+  const altas: ValoresDeduccion[] = [];
+  const cambiados: string[] = [];
+
+  for (const [campo, valor] of Object.entries(aplicable.valores)) {
+    const fila = filaDeBusqueda(obraId, entidadId, campo, valor, aplicable);
+    const previa = previas.get(campo);
+
+    if (previa === undefined) {
+      altas.push(fila);
+      cambiados.push(campo);
+      continue;
+    }
+    if (sinCambios(previa, fila)) continue;
+
+    await db.update(deducciones).set(fila).where(eq(deducciones.id, previa.id));
+    cambiados.push(campo);
+  }
+
+  if (altas.length > 0) await db.insert(deducciones).values(altas);
+  return cambiados;
 }
 
 /**
@@ -852,11 +999,11 @@ export function respuestaAplicada(
  *
  * Mismo `UPDATE` condicional que `escribirPropuesta`, y acá es más que una
  * protección: es el **orden** de la aplicación. Se cierra primero y se escribe
- * la entidad después, porque cerrar es lo único atómico que hay. Si el
- * arquitecto contestó mientras la corrida volaba, este `UPDATE` no toca
- * ninguna fila y la entidad **no se toca**: su número queda, que es la regla 5
- * del módulo. Al revés —entidad primero— la corrida le pisaba el dato que él
- * acababa de cargar y recién después se enteraba de que había llegado tarde.
+ * la deducción después, porque cerrar es lo único atómico que hay. Si el
+ * arquitecto contestó mientras la corrida volaba, este `UPDATE` no toca ninguna
+ * fila y **no se escribe nada**: su número queda, que es la regla 5 del módulo.
+ * Al revés —deducción primero— la corrida le tapaba el dato que él acababa de
+ * cargar y recién después se enteraba de que había llegado tarde.
  *
  * `resuelto_por` va explícito en `null` aunque ya lo esté: es la marca que
  * distingue "lo cerró el sistema" de "lo decidió una persona", y de eso depende
@@ -1064,8 +1211,10 @@ export async function buscarDatosFaltantes(
   }
 
   const escritas: string[] = [];
-  /** Consultas que se cerraron solas porque el dato entró a la entidad (§3.1). */
+  /** Consultas que se cerraron solas porque el dato entró al cómputo (§3.1). */
   const aplicadas: string[] = [];
+  /** Consultas que no se aplicaron porque una persona ya decidió sobre el campo. */
+  const yaDecididas: string[] = [];
   /** Propuestas que no cumplieron el contrato de la columna. */
   const invalidas: string[] = [];
   /** Consultas que el arquitecto cerró mientras la corrida estaba en vuelo. */
@@ -1104,42 +1253,68 @@ export async function buscarDatosFaltantes(
     //
     // Solo sobre un `targetRef`: aplicar un **dato de obra** es escribir
     // `datos_obra` —otra tabla, con su `definido_por` y su propio camino de
-    // rechazo—, no un atributo de una entidad, y este módulo escribe por un
-    // solo camino (`escribirValoresEnEntidad`).
+    // rechazo—, y una deducción necesita una entidad a la que apuntar
+    // (`deducciones.entidad_id` es `NOT NULL`).
     const entidadDelPedido =
       pedido.dato === undefined && actual.targetRef !== null
         ? await entidadDeLaObra(db, obraId, actual.targetRef.entidadId)
         : undefined;
-    const aplicables =
+    const aplicable =
       entidadDelPedido === undefined
         ? null
         : valoresAplicables(propuesta, pedido.objetivo.campos, entidadDelPedido);
 
-    if (aplicables !== null && entidadDelPedido !== undefined) {
+    // Lo que ya decidió una persona manda, y acá más que en ningún lado: sin
+    // este chequeo, rechazar la deducción reabre el faltante (eso es lo que
+    // hace `rechazarDeduccion`) y la corrida siguiente la vuelve a aplicar. El
+    // rechazo no duraría ni hasta el próximo documento que se suba.
+    const previas =
+      aplicable === null || entidadDelPedido === undefined
+        ? new Map<string, Deduccion>()
+        : await deduccionesDeLaEntidad(db, obraId, entidadDelPedido.id);
+    const decidida = Object.keys(aplicable?.valores ?? {}).some((campo) => {
+      const fila = previas.get(campo);
+      return fila !== undefined && esDecidida(fila);
+    });
+
+    if (aplicable !== null && entidadDelPedido !== undefined && !decidida) {
       // Cerrar primero, escribir después: ver `cerrarPorAplicacion`.
-      if (!(await cerrarPorAplicacion(db, actual.id, respuestaAplicada(aplicables, propuesta)))) {
+      const respuesta = respuestaAplicada(aplicable.valores, propuesta);
+      if (!(await cerrarPorAplicacion(db, actual.id, respuesta))) {
         cerradasEnVuelo.push(pedido.objetivo.clave);
         continue;
       }
 
-      const escritura = await escribirValoresEnEntidad(db, entidadDelPedido, aplicables, [
-        // `valoresAplicables` ya se negó si no había fuente: acá está sí o sí.
-        ...(propuesta.fuente === undefined ? [] : [propuesta.fuente]),
-      ]);
+      const campos = await escribirDeducciones(
+        db,
+        obraId,
+        entidadDelPedido.id,
+        aplicable,
+        previas,
+      );
 
-      await auditar(obraId, 'entidad_actualizada', `entidades:${entidadDelPedido.id}`, {
-        ...escritura.diff,
-        fuentesAgregadas: escritura.fuentesAgregadas,
-        via: propuesta.origen,
-      });
+      for (const campo of campos) {
+        await auditar(
+          obraId,
+          ACCION_DEDUCCION_APLICADA,
+          `deducciones:${entidadDelPedido.id}.${campo}`,
+          {
+            regla: REGLA_BUSQUEDA,
+            valor: aplicable.valores[campo],
+            confianza: aplicable.confianza,
+            fuentes: aplicable.fuentes.map((fuente) => fuente.laminaId),
+          },
+        );
+      }
+
       await auditar(obraId, ACCION_APLICADA, `hallazgos:${pedido.objetivo.clave}`, {
-        valores: aplicables,
-        confianza: propuesta.confianza ?? null,
+        valores: aplicable.valores,
+        confianza: aplicable.confianza,
         umbral: UMBRAL_CONFIANZA,
         laminaId: propuesta.fuente?.laminaId ?? null,
         motivo:
           'El dato está escrito en la documentación y la lectura alcanza el umbral: entra al ' +
-          'cómputo en vez de esperar un click.',
+          'cómputo marcado y reversible en vez de esperar un click.',
       });
 
       resultado.aplicados += 1;
@@ -1147,16 +1322,18 @@ export async function buscarDatosFaltantes(
       continue;
     }
 
+    if (decidida) yaDecididas.push(pedido.objetivo.clave);
+
     if (igualJson(actual.valorPropuestoJson, propuesta)) {
       // Ya está escrita, idéntica: cuenta como propuesta y no se audita de nuevo.
       resultado.propuestos += 1;
       continue;
     }
 
-    // Lo que no se puede aplicar queda propuesto y NO entra a
-    // `entidades.atributos_json`: la propuesta vive en el hallazgo hasta que
-    // alguien la confirme. Y solo si sigue abierta: el chequeo de arriba mira
-    // una foto, este `UPDATE` mira la fila.
+    // Lo que no se puede aplicar queda propuesto y NO entra al cómputo: la
+    // propuesta vive en el hallazgo hasta que alguien la confirme. Y solo si
+    // sigue abierta: el chequeo de arriba mira una foto, este `UPDATE` mira la
+    // fila.
     if (!(await escribirPropuesta(db, pedido.hallazgo.id, propuesta))) {
       cerradasEnVuelo.push(pedido.objetivo.clave);
       continue;
@@ -1239,6 +1416,10 @@ export async function buscarDatosFaltantes(
     ...(omitidos > 0 ? { omitidosPorMarca: omitidos } : {}),
     ...(invalidas.length > 0 ? { descartadasPorContrato: invalidas } : {}),
     ...(cerradasEnVuelo.length > 0 ? { cerradasEnVuelo } : {}),
+    // Las que no se aplicaron porque el arquitecto ya había rechazado (o
+    // validado a mano) el campo: quedan propuestas, y el registro explica por
+    // qué una consulta con el dato encontrado no se cerró sola.
+    ...(yaDecididas.length > 0 ? { noAplicadasPorDecision: yaDecididas } : {}),
     // Lo que el cruce pidió releer: queda escrito aunque de esa lámina no salga
     // nada, que es la única manera de saber después si el cruce apuntó bien.
     ...(deps.relecturas !== undefined && deps.relecturas.length > 0
@@ -1246,11 +1427,11 @@ export async function buscarDatosFaltantes(
       : {}),
   });
 
-  // El dato ya está en la entidad, pero el ítem lo emite el motor: sin este
-  // recompute la abertura quedaba con sus medidas escritas, la consulta cerrada
-  // y ninguna fila en la planilla hasta el próximo recompute que pasara por
-  // otro motivo. Corre **una sola vez y solo si se aplicó algo**: la corrida
-  // que no aplica nada tiene que seguir siendo gratis.
+  // La deducción ya está escrita, pero el ítem lo emite el motor: sin este
+  // recompute la abertura quedaba con su deducción validada, la consulta cerrada
+  // y ninguna fila en la planilla hasta el próximo recompute que pasara por otro
+  // motivo. Corre **una sola vez y solo si se aplicó algo**: la corrida que no
+  // aplica nada tiene que seguir siendo gratis.
   if (resultado.aplicados > 0) await recomputarObra(obraId, { db });
 
   return resultado;

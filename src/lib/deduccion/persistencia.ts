@@ -275,14 +275,18 @@ export interface EscrituraEnEntidad {
 /**
  * **El único camino por el que un dato deducido baja a `entidades`.**
  *
- * Lo comparten los dos porteros que escriben sin que el arquitecto tipee nada:
- * `validarDeduccion` (acá abajo, un campo a la vez) y la **búsqueda dirigida**
- * (`src/lib/pipeline/busqueda.ts`, que aplica ancho y alto juntos cuando la
- * confianza alcanza, §3.1 de «el sistema ya lo sabe»). Que sea uno solo es lo
- * que garantiza que las dos familias respeten la misma regla de P1: el dato y
- * su provenance viajan juntos. Las fuentes de la lectura se **suman** a las de
- * la entidad —sin duplicar lámina+bbox— así el visor puede mostrar de dónde
- * salió el número aunque la entidad se dibuje en otra lámina.
+ * Y hay uno solo porque hay un solo caso: **una persona confirmó el dato**
+ * (`validarDeduccion`, acá abajo). Lo que aplica el sistema —el cruce, la
+ * medición gráfica, la búsqueda dirigida— **no** pasa por acá: deja su fila en
+ * `deducciones` y el overlay de `aplicarDeduccionesValidadas` la aplica encima
+ * de la entidad en cada recompute. La diferencia no es de estilo: un dato
+ * escrito en `atributos_json` no lleva marca de origen, no aparece en la solapa
+ * «Para revisar» y no hay fila que rechazar para deshacerlo (regla 3 del
+ * CLAUDE.md). Escribir la entidad es, literalmente, la firma de una persona.
+ *
+ * Las fuentes de la deducción se **suman** a las de la entidad —sin duplicar
+ * lámina+bbox— así el visor puede mostrar de dónde salió el número aunque la
+ * entidad se dibuje en otra lámina.
  *
  * No decide nada: quién puede escribir, si el campo es deducible (RF-506) y si
  * hay un valor cargado que no se puede pisar son chequeos **del llamador**, que
