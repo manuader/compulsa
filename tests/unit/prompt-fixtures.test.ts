@@ -273,3 +273,36 @@ describe('las tres cosas que el prompt nuevo pide tienen fixture', () => {
     expect(enPlanta.length, 'ninguna planta devuelve carpinterías etiquetadas').toBeGreaterThan(0);
   });
 });
+
+/**
+ * Los otros guardas de este archivo prueban que los **fixtures** son válidos y
+ * que el prompt y la guía de clasificación declaran los mismos valores. Ninguno
+ * prueba que las reglas 10 y 11 sigan **existiendo**: borrarlas enteras del
+ * `SISTEMA` dejaba la suite en verde, y la 10 es justamente la que tiene que
+ * hacer desaparecer las catorce consultas de eléctrica de una obra real
+ * («la boca Toma horno no dice de qué tipo es»).
+ *
+ * `SISTEMA` no se exporta —es el prompt de producción, no una API—, así que se
+ * lee la fuente como texto, el mismo truco que usa `exports-de-next.test.ts`.
+ */
+describe('las reglas nuevas siguen en el prompt', () => {
+  const fuente = readFileSync(CLAUDE_TS, 'utf8');
+
+  it('la 10 pide clasificar, y lo hace con la guía compartida', () => {
+    // La interpolación es lo que ata el prompt a `prompt.ts`: sin ella la guía
+    // existe pero el modelo no la ve.
+    expect(fuente).toContain('textoClasificacionInstalaciones()');
+    expect(fuente).toMatch(/10\./);
+  });
+
+  it('la 10 deja escrito que lo ambiguo se deja ausente (P4)', () => {
+    // El contraejemplo es la mitad que evita que el modelo invente una
+    // categoría con tal de no dejar el campo vacío.
+    expect(fuente.toLowerCase()).toContain('ausente');
+  });
+
+  it('la 11 pide la etiqueta de la carpintería dibujada en la planta', () => {
+    expect(fuente).toMatch(/11\./);
+    expect(fuente.toLowerCase()).toContain('planilla');
+  });
+});
