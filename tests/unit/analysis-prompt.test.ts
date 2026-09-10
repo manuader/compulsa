@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { armarContextoObra, textoInstrucciones } from '@/lib/analysis/prompt';
+import {
+  armarContextoObra,
+  campoQueClasifica,
+  CLASIFICACION_INSTALACIONES,
+  EJEMPLOS_DE_CLASIFICACION,
+  textoClasificacionInstalaciones,
+  textoInstrucciones,
+} from '@/lib/analysis/prompt';
 import { RUBROS } from '@/types/domain';
 import type { InstruccionesExtraccion, LaminaIndice, ObraContexto, RubroId } from '@/types/domain';
 
@@ -140,5 +147,79 @@ describe('textoInstrucciones', () => {
     expect(texto).toBe(
       'Las cotas están en centímetros.\nDemolición: Lo rayado en diagonal se demuele.',
     );
+  });
+});
+
+/**
+ * La guía de la regla 10 del prompt: qué atributo dice QUÉ ES un elemento de
+ * instalaciones y qué valores acepta.
+ *
+ * Se pinnea acá y no en `claude.ts` por lo de siempre —el provider real no
+ * tiene tests— pero también por algo propio: los valores que esta tabla enumera
+ * son los únicos que el cómputo cuenta. Una categoría de más es una boca que el
+ * modelo devuelve prolija y que `plantillaElectrica` manda a la bandeja igual.
+ *
+ * De dónde salen los cuatro ejemplos: de Segurola 2580, la obra real que dejó
+ * catorce consultas «la boca X no dice de qué tipo es» sobre elementos que se
+ * llaman «Toma horno».
+ */
+describe('textoClasificacionInstalaciones', () => {
+  it('enumera exactamente los valores que las plantillas cuentan', () => {
+    const porEntidad = new Map(
+      CLASIFICACION_INSTALACIONES.map((clase) => [
+        clase.entidad,
+        clase.valores.map(({ valor }) => valor),
+      ]),
+    );
+
+    // `src/lib/rubros/electrica.ts` (TIPOS_BOCA) y `sanitaria.ts`
+    // (TIPOS_ACCESORIO, SISTEMAS). No se importan: `prompt.ts` es hoja.
+    expect(porEntidad.get('boca')).toEqual(['toma', 'luz', 'caja', 'tablero', 'datos']);
+    expect(porEntidad.get('accesorio')).toEqual(['codo90', 'codo45', 'te', 'valvula']);
+    expect(porEntidad.get('tramo')).toEqual(['af', 'ac', 'cloacal', 'pluvial']);
+  });
+
+  /** Un `tramo` no tiene `tipo`: lo que dice qué es se llama `sistema`. */
+  it('el campo que clasifica es `tipo` en dos de los tres, y `sistema` en el tramo', () => {
+    expect(campoQueClasifica('boca')).toBe('tipo');
+    expect(campoQueClasifica('accesorio')).toBe('tipo');
+    expect(campoQueClasifica('tramo')).toBe('sistema');
+    expect(campoQueClasifica('ambiente')).toBe(null);
+  });
+
+  it('ningún ejemplo enseña una categoría que la tabla no declara', () => {
+    for (const { nombre, entidad, valor } of EJEMPLOS_DE_CLASIFICACION) {
+      if (valor === null) continue;
+      const declarados = CLASIFICACION_INSTALACIONES.find(
+        (clase) => clase.entidad === entidad,
+      )?.valores.map((opcion) => opcion.valor);
+      expect(declarados, `«${nombre}» clasifica una entidad sin tabla`).toBeDefined();
+      expect(declarados, `«${nombre}» → ${valor} no es un valor válido`).toContain(valor);
+    }
+  });
+
+  it('la guía sale con una línea por entidad y los cuatro casos de la obra real', () => {
+    const lineas = textoClasificacionInstalaciones().split('\n');
+
+    expect(lineas).toHaveLength(4);
+    expect(lineas[0]).toContain('`boca` → `tipo`');
+    expect(lineas[0]).toContain('`tablero` (tablero, tablero seccional, tablero principal, TS)');
+    expect(lineas[1]).toContain('`accesorio` → `tipo`');
+    expect(lineas[2]).toContain('`tramo` → `sistema`');
+    expect(lineas[3]).toContain('«Toma horno» es `toma`');
+    expect(lineas[3]).toContain('«Tablero seccional» es `tablero`');
+    expect(lineas[3]).toContain('«Boca teléfono» es `datos`');
+  });
+
+  /**
+   * El contraejemplo vale tanto como los tres ejemplos: sin él, «clasificá
+   * siempre» se lee como «clasificá igual», y un «Extractor» termina de boca de
+   * luz. Ausente es la respuesta correcta (P4) y el prompt tiene que decirlo.
+   */
+  it('el «Extractor» vuelve sin tipo, y la guía lo dice con esas palabras', () => {
+    const texto = textoClasificacionInstalaciones();
+
+    expect(texto).toContain('«Extractor» no cae en ninguna categoría, así que vuelve SIN `tipo`');
+    expect(EJEMPLOS_DE_CLASIFICACION.find((caso) => caso.nombre === 'Extractor')?.valor).toBe(null);
   });
 });
