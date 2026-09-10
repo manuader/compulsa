@@ -51,10 +51,12 @@ export interface EntidadDetectada {
   atributos: Record<string, number | string | boolean | null>;
 }
 // Atributos convencionales por tipo (claves exactas):
-//   ambiente:  superficieM2, perimetroM, alturaM?, vanosM2?, anchoM?, largoM?,
+//   ambiente:  superficieM2, perimetroM, anchoM?, largoM?, alturaM?, vanosM2?,
 //              nivel?, solado?, zocalo?, cielorraso?, revestimiento?, alturaRevestimientoM?
-//              `anchoM` y `largoM` son las DOS cotas escritas que acotan el local (no una
-//              estimación): con las dos, `derivar.ts` saca superficie y perímetro solo.
+//              `anchoM` y `largoM` son las DOS cotas ESCRITAS que acotan el local —el número
+//              que el plano tiene al lado de la línea de cota, transcripto, no estimado ni
+//              medido con la regla sobre la pantalla—. De ellas `derivar.ts` saca la
+//              superficie y el perímetro que el plano no imprime, que es la mayoría.
 //   abertura:  tag, tipologia ('ventana'|'puerta'|'paño fijo'), anchoM?, altoM?, material?, vidrio?
 //   tabique:   largoM, alturaM?, caras? (default 2), tipo ('durlock')
 //   muro:      largoM, alturaM?, espesorM?, tipo ('mamposteria')

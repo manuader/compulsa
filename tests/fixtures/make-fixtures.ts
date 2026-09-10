@@ -681,6 +681,12 @@ const C1: AnalisisLamina = {
   entidades: [
     {
       // Sin `alturaM`: la altura de local la declara el corte, una vez.
+      //
+      // Las dos cotas del local SÍ están: una planta acota los locales, y desde
+      // la regla 7 del prompt el modelo las devuelve. 5 × 4 son los 20 m² y los
+      // 18 m de perímetro que esta misma entidad declara — un plano no acota
+      // 5 × 4 y escribe 22 m², y el fixture no puede decir lo que un plano no
+      // diría (tests/CLAUDE.md §6).
       tipo: 'ambiente',
       nombre: 'Estar',
       bbox: [0.08, 0.2, 0.3, 0.4],
@@ -689,6 +695,8 @@ const C1: AnalisisLamina = {
       atributos: {
         superficieM2: 20,
         perimetroM: 18,
+        anchoM: 5,
+        largoM: 4,
         vanosM2: 4,
         nivel: 'PB',
         solado: 'porcelanato',
@@ -706,6 +714,8 @@ const C1: AnalisisLamina = {
       atributos: {
         superficieM2: 6,
         perimetroM: 10,
+        anchoM: 3,
+        largoM: 2,
         vanosM2: 2,
         nivel: 'PB',
         solado: 'porcelanato',
