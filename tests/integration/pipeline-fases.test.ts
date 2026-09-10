@@ -244,7 +244,7 @@ describe('el cruce del expediente', () => {
       (fila) => fila.entidadId === t1?.id && fila.campo === 'alturaM',
     );
     expect(deduccion.regla).toBe('cruce');
-    // §5.4: una deducción de cruce con confianza ≥ 0,7 nace validada y se aplica
+    // §5.4: una deducción de cruce con confianza ≥ 0,50 nace validada y se aplica
     // en la misma corrida. `validado_por` en null: la validó la regla, no nadie.
     expect(deduccion.estado).toBe('validada');
     expect(deduccion.validadoPor).toBeNull();
@@ -295,7 +295,9 @@ describe('el cruce del expediente', () => {
     expect(nivel.definidoPor).toBeNull();
     expect(nivel.fuentesJson[0]?.laminaId).toBe(planos[1].id);
 
-    // El de 0,50 de confianza no se escribió, y queda contado: un dato de obra
+    // El de 0,40 de confianza no se escribió, y queda contado: un dato de obra
+    // (era 0,50 hasta que §3.1 bajó el umbral a ese mismo número: el fixture se
+    // corrió para seguir probando la omisión, que es lo que este caso mira).
     // no tiene entidad a la que apuntar, así que no hay dónde proponerlo.
     const [corrida] = await auditoriaDe(obraId, ACCION_CRUCE);
     expect(corrida.diffJson).toMatchObject({

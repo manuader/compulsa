@@ -2,8 +2,9 @@
  * El motor: lo que ninguna regla individual puede saltear.
  *
  * Prioridad entre reglas (una entidad + campo recibe a lo sumo UNA propuesta),
- * mínimo de dos fuentes documentales, umbral de confianza 0,7 y lista blanca de
- * campos (RF-506).
+ * mínimo de dos fuentes documentales, umbral de confianza 0,50 (§3.1: la
+ * revisión se mudó a la planilla, así que el umbral separa lo que no se puede
+ * sostener de lo que hay que mirar) y lista blanca de campos (RF-506).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -49,7 +50,9 @@ describe('motor de deducción · parámetros pinneados', () => {
       idem_tipologia: 0.75,
       cierre_cotas: 0.9,
     });
-    expect(UMBRAL_DEDUCCION).toBe(0.7);
+    // §3.1: el umbral único bajó de 0,70 a 0,50. Lo que queda entre medio no se
+    // retiene esperando un click, entra al cómputo marcado.
+    expect(UMBRAL_DEDUCCION).toBe(0.5);
     expect(MINIMO_FUENTES).toBe(2);
   });
 
@@ -182,8 +185,10 @@ describe('motor de deducción · las tres reglas de oro', () => {
     expect(deducir([v2a, v2], LAMINAS).propuestas).toEqual([]);
   });
 
-  it('confianza < 0,7: la propuesta no sale y tampoco genera inconsistencia', () => {
-    const dudosa = entidad({ id: 'v2a', confianza: 0.6 });
+  it('confianza < 0,50: la propuesta no sale y tampoco genera inconsistencia', () => {
+    // Con el umbral en 0,50 el viejo 0,57 entra marcado; lo que sigue sin poder
+    // sostenerse es 0,95 × 0,50 = 0,475.
+    const dudosa = entidad({ id: 'v2a', confianza: 0.5 });
     const enPlanilla = entidad({
       id: 'v2a-planilla',
       laminaId: 'L-planilla',
@@ -192,14 +197,14 @@ describe('motor de deducción · las tres reglas de oro', () => {
       atributos: { tag: 'V2a', tipologia: 'ventana', anchoM: 0.8 },
     });
 
-    // 0,95 × 0,6 = 0,57
+    // 0,95 × 0,50 = 0,475
     expect(deducir([dudosa, enPlanilla], LAMINAS)).toEqual({ propuestas: [], inconsistencias: [] });
   });
 
-  it('el gate mira el número crudo: 0,69825 no pasa aunque redondee a 0,70', () => {
+  it('el gate mira el número crudo: 0,49875 no pasa aunque redondee a 0,50', () => {
     // El redondeo es de presentación y no puede correr la línea que decide si
     // el sistema propone algo o lo manda a la bandeja (P4). Con el gate del
-    // lado equivocado, esta deducción salía con «confianza 0,70» en pantalla.
+    // lado equivocado, esta deducción salía con «confianza 0,50» en pantalla.
     const casi = (confianzaDudosa: number) => {
       const dudosa = entidad({ id: 'v2a', confianza: confianzaDudosa });
       const enPlanilla = entidad({
@@ -212,16 +217,17 @@ describe('motor de deducción · las tres reglas de oro', () => {
       return deducir([dudosa, enPlanilla], LAMINAS).propuestas;
     };
 
-    // 0,95 × 0,735 = 0,69825, que redondeado a dos decimales da exactamente el
-    // umbral. Crudo está por debajo, así que no sale.
-    expect(redondear2(0.95 * 0.735)).toBe(UMBRAL_DEDUCCION);
-    expect(casi(0.735)).toEqual([]);
+    // Mismo caso, corrido al umbral nuevo (§3.1): 0,95 × 0,525 = 0,49875, que
+    // redondeado a dos decimales da exactamente el umbral. Crudo está por
+    // debajo, así que no sale.
+    expect(redondear2(0.95 * 0.525)).toBe(UMBRAL_DEDUCCION);
+    expect(casi(0.525)).toEqual([]);
 
-    // Un pelo más arriba —0,95 × 0,74 = 0,703— sí llega, y se muestra con el
-    // mismo 0,70: el número en pantalla es el mismo, la decisión no.
-    const [propuesta] = casi(0.74);
+    // Un pelo más arriba —0,95 × 0,53 = 0,5035— sí llega, y se muestra con el
+    // mismo 0,50: el número en pantalla es el mismo, la decisión no.
+    const [propuesta] = casi(0.53);
     expect(propuesta.campo).toBe('anchoM');
-    expect(propuesta.confianza).toBe(0.7);
+    expect(propuesta.confianza).toBe(0.5);
   });
 
   it('RF-506: ningún campo fuera de la lista blanca se propone', () => {

@@ -57,8 +57,20 @@ export const BLOQUEANTE_POR_CLASE: Record<ClaseHueco, boolean> = {
   faltante: true,
 };
 
-/** Umbral de la regla de oro §11.b: por debajo, todo degrada a consulta. */
-export const UMBRAL_CONFIANZA = 0.7;
+/**
+ * El umbral único de confianza, y es 0,50 (§3.1 de «el sistema ya lo sabe»).
+ *
+ * Antes valía 0,70 y la regla de oro §11.b lo leía como «lo que entra» contra
+ * «lo que se pregunta»: un artefacto bien leído con 0,65 no computaba y le
+ * llegaba al arquitecto como consulta. Con la revisión mudada a la planilla
+ * —el ítem flojo se computa **marcado**, con su confianza a la vista y
+ * reversible— el umbral ya no decide quién entra: separa **lo que no se puede
+ * sostener** de **lo que hay que mirar**. Por eso baja a 0,50.
+ *
+ * Lo que no cambió: por debajo del umbral sigue sin computarse nada y sale la
+ * consulta de siempre, y un dato sin fuente ni método no entra jamás (P4).
+ */
+export const UMBRAL_CONFIANZA = 0.5;
 
 export interface EntradaHueco {
   /** El dato tal como aparece en la documentación, si aparece. */

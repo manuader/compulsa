@@ -11,8 +11,8 @@
  *
  *   a. **≥ 2 fuentes documentales.** Una deducción que se apoya en un solo
  *      lugar del expediente no es una deducción, es una copia.
- *   b. **Confianza ≥ 0,7.** `confianza = factor de la regla × la peor confianza
- *      de las entidades que la sostienen`. Por debajo del umbral la propuesta
+ *   b. **Confianza ≥ 0,50** (§3.1). `confianza = factor de la regla × la peor
+ *      confianza de las entidades que la sostienen`. Por debajo del umbral la propuesta
  *      simplemente no sale: el hueco lo levanta el checklist del rubro como
  *      consulta, que es donde tiene que estar.
  *   c. **Campos en lista blanca (RF-506).** Solo se deducen medidas de
@@ -109,8 +109,19 @@ export const FACTOR_POR_REGLA: Record<ReglaDocumental, number> = {
   cierre_cotas: 0.9,
 };
 
-/** Regla de oro §11.b: por debajo, la propuesta no sale. */
-export const UMBRAL_DEDUCCION = 0.7;
+/**
+ * El mismo umbral único de 0,50 del lado de la deducción (§3.1).
+ *
+ * La regla de oro §11.b pedía 0,70 para que una propuesta saliera. Ahora que lo
+ * deducido con fuente entra al cómputo marcado y reversible, este número dejó de
+ * separar «lo que entra» de «lo que se pregunta» y separa **lo que no se puede
+ * sostener** de **lo que hay que mirar**: por debajo de 0,50 la propuesta no
+ * sale, por encima sale marcada con su confianza.
+ *
+ * Sigue mandando todo lo demás: mínimo de dos fuentes documentales,
+ * `CAMPOS_DEDUCIBLES` (RF-506) y nada estructural ni de seguridad.
+ */
+export const UMBRAL_DEDUCCION = 0.5;
 
 /** Deducción documental = combinar ≥ 2 fuentes de la misma documentación. */
 export const MINIMO_FUENTES = 2;

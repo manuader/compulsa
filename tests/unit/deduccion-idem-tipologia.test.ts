@@ -52,7 +52,7 @@ describe('deducción · ídem tipología', () => {
     expect(ancho!.campo).toBe('anchoM');
     expect(ancho!.valor).toBe(1.5);
     expect(ancho!.regla).toBe('idem_tipologia');
-    // 0,75 (factor) × 0,96 = 0,72: la regla más floja apenas pasa el umbral
+    // 0,75 (factor) × 0,96 = 0,72: la regla más floja, holgada sobre el 0,50
     expect(ancho!.confianza).toBe(0.72);
     expect(ancho!.fuentes).toEqual([
       { laminaId: 'L-planta', bbox: [0.6, 0.1, 0.05, 0.05], detalle: 'V2a' },
@@ -167,8 +167,10 @@ describe('deducción · ídem tipología', () => {
     ]);
   });
 
-  it('confianza justo por debajo: 0,75 × 0,9 = 0,68, no sale', () => {
-    const floja = abertura({ ...v2a, id: 'v2a', confianza: 0.9 });
+  // Umbral 0,50 (§3.1): 0,68 pasó a ser un dato que se computa marcado. Lo que
+  // se prueba acá sigue siendo el borde de abajo, corrido al número nuevo.
+  it('confianza justo por debajo: 0,75 × 0,60 = 0,45, no sale', () => {
+    const floja = abertura({ ...v2a, id: 'v2a', confianza: 0.6 });
 
     expect(deducir([floja, v2], LAMINAS).propuestas).toEqual([]);
   });

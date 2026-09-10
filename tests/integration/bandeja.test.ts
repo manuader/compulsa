@@ -71,7 +71,7 @@ async function insertarEntidad(entrada: {
   tipo: 'abertura' | 'tabique' | 'ambiente' | 'muro';
   nombre: string;
   atributos: Record<string, number | string | boolean | null>;
-  /** Por debajo de 0,7 el motor degrada el ítem a consulta (§11.b). */
+  /** Por debajo de 0,50 el motor degrada el ítem a consulta (§11.b, §3.1). */
   confianza?: number;
 }): Promise<string> {
   const [fila] = await db
@@ -595,13 +595,15 @@ describe('una consulta con varios campos se responde de una sola vez', () => {
 
 describe('confirmar una lectura de baja confianza', () => {
   it('sube la confianza de la entidad a 1 y el ítem que no se emitía aparece', async () => {
-    // Las medidas están leídas, pero con 0,6 de confianza el motor no computa
-    // (§11.b): el dato existe y hasta ahora se tiraba.
+    // Las medidas están leídas, pero con 0,4 de confianza el motor no computa
+    // (§11.b): el dato existe y hasta ahora se tiraba. Era 0,6 hasta que §3.1
+    // bajó el umbral a 0,50 — con ese valor el ítem hoy sale marcado, que es el
+    // camino nuevo, y no el de esta consulta.
     const entidadId = await insertarEntidad({
       tipo: 'abertura',
       nombre: 'FP01',
       atributos: { tag: 'FP01', tipologia: 'puerta', anchoM: 0.9, altoM: 2.05 },
-      confianza: 0.6,
+      confianza: 0.4,
     });
     await recomputarObra(obraId);
 
@@ -616,7 +618,7 @@ describe('confirmar una lectura de baja confianza', () => {
     expect(abierto?.targetRef).toEqual({ entidadId, campos: ['altoM', 'anchoM'] });
     expect(abierto?.valorPropuestoJson).toMatchObject({
       valores: { anchoM: 0.9, altoM: 2.05 },
-      confianza: 0.6,
+      confianza: 0.4,
       origen: 'lectura_baja_confianza',
     });
 
@@ -640,7 +642,7 @@ describe('confirmar una lectura de baja confianza', () => {
       (r) => r.accion === 'entidad_actualizada',
     );
     expect(deEntidad).toHaveLength(1);
-    expect(deEntidad[0].diffJson).toMatchObject({ confianza: { antes: 0.6, despues: 1 } });
+    expect(deEntidad[0].diffJson).toMatchObject({ confianza: { antes: 0.4, despues: 1 } });
 
     // Y no vuelve a preguntar por lo mismo en el próximo recompute.
     await recomputarObra(obraId);
@@ -654,13 +656,13 @@ describe('confirmarLote', () => {
       tipo: 'abertura',
       nombre: 'FP01',
       atributos: { tag: 'FP01', tipologia: 'puerta', anchoM: 0.9, altoM: 2.05 },
-      confianza: 0.6,
+      confianza: 0.4,
     });
     const fp02 = await insertarEntidad({
       tipo: 'abertura',
       nombre: 'FP02',
       atributos: { tag: 'FP02', tipologia: 'ventana', anchoM: 1.2, altoM: 1.5 },
-      confianza: 0.6,
+      confianza: 0.4,
     });
     // V2 no tiene el alto en ningún lado: su consulta es una pregunta, no una
     // propuesta, y el lote no la puede confirmar.
@@ -744,7 +746,7 @@ describe('confirmarLote', () => {
       tipo: 'abertura',
       nombre: 'FP01',
       atributos: { tag: 'FP01', tipologia: 'puerta', anchoM: 0.9, altoM: 2.05 },
-      confianza: 0.6,
+      confianza: 0.4,
     });
     await recomputarObra(obraId);
     const propio = await hallazgoPorClave('aberturas.baja_confianza.FP01');

@@ -129,8 +129,9 @@ describe('deducción · planilla ↔ plano', () => {
   });
 
   it('confianza por debajo del umbral: no propone nada, ni inconsistencia', () => {
-    // 0,95 × 0,6 = 0,57 < 0,7 (regla de oro §11.b)
-    const dudosa = abertura({ id: 'dudosa', confianza: 0.6 });
+    // Umbral 0,50 (§3.1): el viejo 0,57 hoy entra marcado, así que el borde se
+    // prueba con 0,95 × 0,50 = 0,475, que es lo que sigue sin poder sostenerse.
+    const dudosa = abertura({ id: 'dudosa', confianza: 0.5 });
 
     expect(deducir([dudosa, v2EnPlanilla], LAMINAS)).toEqual({ propuestas: [], inconsistencias: [] });
   });

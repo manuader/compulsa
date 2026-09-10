@@ -94,9 +94,12 @@ describe('clasificarHueco (§11)', () => {
     expect(clasificacion.motivo).toContain('planta ↔ corte');
   });
 
-  it('confianza por debajo del umbral degrada la deducción a consulta bloqueante (§11.b)', () => {
+  // El umbral bajó a 0,50 (§3.1): 0,6 ya no degrada nada —esa deducción entra al
+  // cómputo marcada—, así que la línea se prueba con 0,4, que es lo que hoy
+  // significa «no se puede sostener».
+  it('por debajo del umbral (0,50) la deducción degrada a consulta bloqueante (§11.b)', () => {
     const clasificacion = clasificarHueco({
-      deduccion: { valor: 2.6, regla: 'planta ↔ corte', fuentes: [], confianza: 0.6 },
+      deduccion: { valor: 2.6, regla: 'planta ↔ corte', fuentes: [], confianza: 0.4 },
     });
     expect(clasificacion.clase).toBe('faltante');
     expect(clasificacion.bloqueante).toBe(true);

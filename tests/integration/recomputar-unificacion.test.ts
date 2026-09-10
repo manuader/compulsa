@@ -190,22 +190,39 @@ describe('recompute · el mismo elemento en dos láminas se computa una vez', ()
     expect(placas?.confianza).toBe(0.8);
   });
 
-  it('sin `elemento_id` son dos tabiques: uno se computa a medias y el otro pregunta', async () => {
+  /**
+   * Sin `elemento_id`, para el sistema son dos paredes distintas — y desde que
+   * §3.1 bajó el umbral a 0,50 las dos se computan enteras.
+   *
+   * Antes el del corte se quedaba sin largo: la deducción de continuidad daba
+   * 0,85 × 0,8 = 0,68, no llegaba al 0,70 de entonces y abría
+   * `seco.largo_tabiques.T1`. Con el umbral en 0,50 esa deducción entra marcada,
+   * el segundo tabique computa igual que el primero, y el ítem sale con **el
+   * doble** de superficie y sin ninguna consulta que lo avise.
+   *
+   * No es un bug del umbral: es la razón por la que la unificación por
+   * `elemento_id` (F5) dejó de ser un lujo. El caso de arriba —el mismo
+   * expediente CON `elemento_id`— computa los 26 m² correctos. Este caso queda
+   * escrito como está, con el 52 a la vista, para que el día que la unificación
+   * se rompa el test lo diga en vez de taparlo con una consulta.
+   */
+  it('sin `elemento_id` son dos tabiques y hoy se computan los dos: 52 m², el doble', async () => {
     await db.update(entidades).set({ elementoId: null }).where(eq(entidades.obraId, obraId));
 
     await recomputarObra(obraId, { db });
 
-    // El de la planta computa (la altura se la pasó el motor de deducción) pero
-    // cita una sola lámina, y el del corte se queda sin largo y abre su
-    // consulta: para el sistema son dos paredes distintas.
     const placas = await itemDe('seco.placas');
-    expect(placas?.fuentesJson.map((fuente) => fuente.laminaId)).toEqual([laminaPlanta]);
-
+    // 26 m² del tabique de la planta + 26 m² del mismo tabique visto en el corte.
+    expect(placas?.cantNeta).toBe(52);
+    expect(placas?.fuentesJson.map((fuente) => fuente.laminaId).sort()).toEqual(
+      [laminaCorte, laminaPlanta].sort(),
+    );
+    // Y ya no hay consulta por el largo: la continuidad se la pasó.
     const abiertas = await db
       .select({ clave: hallazgos.clave })
       .from(hallazgos)
       .where(and(eq(hallazgos.obraId, obraId), eq(hallazgos.estado, 'abierto')));
-    expect(abiertas.map((fila) => fila.clave)).toContain('seco.largo_tabiques.T1');
+    expect(abiertas.map((fila) => fila.clave)).not.toContain('seco.largo_tabiques.T1');
   });
 
   it('el resumen ejecutivo cuenta lo mismo que la planilla', async () => {

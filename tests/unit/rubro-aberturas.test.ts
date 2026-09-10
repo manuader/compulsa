@@ -237,8 +237,11 @@ describe('plantilla aberturas: cuántas hay según el tipo de lámina', () => {
 });
 
 describe('computarObra: regla de oro de confianza (§11.b)', () => {
-  it('un ítem con confianza menor a 0,7 no se emite: sale como consulta bloqueante', () => {
-    const dudosa = abertura({ id: 'e7', bbox: [0.7, 0.1, 0.05, 0.05], confianza: 0.6 });
+  // §3.1: el umbral bajó a 0,50, así que lo que antes se retenía entre 0,50 y
+  // 0,70 hoy se computa marcado. Estos casos se corrieron a 0,4, que es lo que
+  // hoy significa «no se puede sostener».
+  it('un ítem con confianza menor a 0,50 no se emite: sale como consulta bloqueante', () => {
+    const dudosa = abertura({ id: 'e7', bbox: [0.7, 0.1, 0.05, 0.05], confianza: 0.4 });
     const { items, hallazgos } = computarObra([v2a, dudosa], 'nueva', ['aberturas']);
 
     expect(items).toEqual([]);
@@ -248,12 +251,12 @@ describe('computarObra: regla de oro de confianza (§11.b)', () => {
     expect(baja!.tipo).toBe('faltante');
     expect(baja!.rubro).toBe('aberturas');
     expect(baja!.bloqueante).toBe(true);
-    expect(baja!.descripcion).toContain('60%');
+    expect(baja!.descripcion).toContain('40%');
     expect(baja!.fuentes).toHaveLength(2); // el hallazgo conserva la provenance del ítem que no se emitió
   });
 
-  it('el umbral es 0,7 inclusive', () => {
-    const justa = abertura({ id: 'e8', confianza: 0.7 });
+  it('el umbral es 0,50 inclusive', () => {
+    const justa = abertura({ id: 'e8', confianza: 0.5 });
     const { items, hallazgos } = computarObra([justa], 'nueva', ['aberturas']);
 
     expect(items.map((i) => i.claveItem)).toEqual(['aberturas.V2']);
@@ -265,7 +268,7 @@ describe('computarObra: regla de oro de confianza (§11.b)', () => {
       id: 'e9',
       nombre: 'P2',
       bbox: [0.7, 0.3, 0.05, 0.1],
-      confianza: 0.5,
+      confianza: 0.4,
       atributos: { tag: 'P2', tipologia: 'puerta', anchoM: 0.8, altoM: 2 },
     });
     const { items, hallazgos } = computarObra([v2a, v2b, dudosa], 'nueva', ['aberturas']);
@@ -279,7 +282,7 @@ describe('computarObra: regla de oro de confianza (§11.b)', () => {
       id: 'e10',
       nombre: 'P4',
       bbox: [0.7, 0.3, 0.05, 0.1],
-      confianza: 0.5,
+      confianza: 0.4,
       atributos: { tag: 'P4', tipologia: 'puerta', anchoM: 0.8, altoM: 2.05 },
     });
     const { items, hallazgos } = computarObra([dudosa], 'nueva', ['aberturas']);
@@ -291,14 +294,14 @@ describe('computarObra: regla de oro de confianza (§11.b)', () => {
     expect(baja!.valorPropuesto).toEqual({
       valores: { anchoM: 0.8, altoM: 2.05 },
       fuente: { laminaId: 'L1', bbox: [0.7, 0.3, 0.05, 0.1] },
-      confianza: 0.5,
+      confianza: 0.4,
       origen: 'lectura_baja_confianza',
     });
   });
 
   it('el ítem agregado degrada sin target: no hay UNA entidad que confirmar', () => {
     // Dos V2 ⇒ el ítem `aberturas.V2` sale de las dos, sin `entidadRef`.
-    const unaDudosa = abertura({ id: 'e11', confianza: 0.5 });
+    const unaDudosa = abertura({ id: 'e11', confianza: 0.4 });
     const { hallazgos } = computarObra([v2a, unaDudosa], 'nueva', ['aberturas']);
 
     const [baja] = hallazgos;

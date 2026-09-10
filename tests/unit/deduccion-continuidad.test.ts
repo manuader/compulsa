@@ -153,8 +153,10 @@ describe('deducción · continuidad entre láminas', () => {
     expect(deducir([t1SinAltura, muroT1], LAMINAS).propuestas).toEqual([]);
   });
 
-  it('confianza por debajo del umbral: 0,85 × 0,8 = 0,68, no sale', () => {
-    const flojo = tabique({ id: 't1-pb', confianza: 0.8 });
+  // Con el umbral en 0,50 (§3.1) el viejo 0,68 sí sale: entra al cómputo marcado.
+  // La línea que sigue existiendo se prueba con la lectura que la cruza para abajo.
+  it('confianza por debajo del umbral: 0,85 × 0,50 = 0,43, no sale', () => {
+    const flojo = tabique({ id: 't1-pb', confianza: 0.5 });
 
     expect(deducir([flojo, t1ConAltura], LAMINAS)).toEqual({ propuestas: [], inconsistencias: [] });
   });
