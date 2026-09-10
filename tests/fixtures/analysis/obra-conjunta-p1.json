@@ -24,6 +24,8 @@
       "atributos": {
         "superficieM2": 20,
         "perimetroM": 18,
+        "anchoM": 5,
+        "largoM": 4,
         "vanosM2": 4,
         "nivel": "PB",
         "solado": "porcelanato",
@@ -44,6 +46,8 @@
       "atributos": {
         "superficieM2": 6,
         "perimetroM": 10,
+        "anchoM": 3,
+        "largoM": 2,
         "vanosM2": 2,
         "nivel": "PB",
         "solado": "porcelanato",

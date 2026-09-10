@@ -51,8 +51,10 @@ export interface EntidadDetectada {
   atributos: Record<string, number | string | boolean | null>;
 }
 // Atributos convencionales por tipo (claves exactas):
-//   ambiente:  superficieM2, perimetroM, alturaM?, vanosM2?,
+//   ambiente:  superficieM2, perimetroM, anchoM?, largoM?, alturaM?, vanosM2?,
 //              nivel?, solado?, zocalo?, cielorraso?, revestimiento?, alturaRevestimientoM?
+//              (anchoM/largoM son las DOS COTAS ESCRITAS del local, transcriptas del plano:
+//               de ellas sale la superficie y el perímetro que el plano no imprime)
 //   abertura:  tag, tipologia ('ventana'|'puerta'|'paño fijo'), anchoM?, altoM?, material?, vidrio?
 //   tabique:   largoM, alturaM?, caras? (default 2), tipo ('durlock')
 //   muro:      largoM, alturaM?, espesorM?, tipo ('mamposteria')
