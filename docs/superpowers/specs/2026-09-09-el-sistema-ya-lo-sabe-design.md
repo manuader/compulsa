@@ -96,14 +96,14 @@ Si el rótulo declara una escala, se asume, se computa y el ítem lleva el badge
 | Área | Cambio |
 |---|---|
 | `src/lib/computo/derivar.ts` | **nuevo**, puro: la aritmética de §3.2 |
-| `src/lib/computo/engine.ts` | `UMBRAL_CONFIANZA` 0,70 → 0,50 |
+| `src/lib/hallazgos/taxonomia.ts` | `UMBRAL_CONFIANZA` 0,70 → 0,50 (esta fila decía `computo/engine.ts`, que es quien lo **usa**, no quien lo declara) |
 | `src/lib/deduccion/motor.ts` | `UMBRAL_DEDUCCION` 0,70 → 0,50 |
 | `src/lib/pipeline/busqueda.ts` | lo encontrado con ≥ 0,50 se aplica, no solo se propone |
 | `src/lib/pipeline/conteo.ts` | **nuevo**: la pasada de conteo dirigido |
 | `src/lib/pipeline/procesar.ts` | la escala declarada no abre consulta; la fase de conteo |
 | `src/lib/pipeline/recomputar.ts` | la derivación entra en la cadena de respaldo |
 | `src/lib/analysis/claude.ts` | cotas de ambiente, `tipo` obligatorio, etiquetas de carpintería en plantas |
-| `src/components/planilla/**` | la confianza del ítem, visible y ordenable |
+| `src/components/planilla/**` | la confianza del ítem, visible y **filtrable** (lo construido fue un filtro por banda, no una columna ordenable: §5 pedía «visible y filtrable» y esta fila decía otra cosa) |
 
 ## 5. Riesgos
 

@@ -203,11 +203,16 @@ Lo que hay hoy, punta a punta.
 ### Deducción y huecos (F2)
 
 - **Motor de reglas del §11 del PRD**: `planilla_plano`, `planta_corte`, `continuidad`,
-  `idem_tipologia` y `cierre_cotas`. Cada deducción llega con su regla, sus fuentes (dos láminas
-  como mínimo), su valor y su confianza; por debajo de 0,7 no se propone, se pregunta.
-- **Nada se escribe sin visto bueno**: la bandeja de deducciones propone, y validar es lo que
-  escribe el dato en el elemento y hace que el ítem salga marcado **deducido** con las fuentes de
-  la deducción. Rechazar lo devuelve a la bandeja de consultas como dato faltante.
+  `idem_tipologia` y `cierre_cotas`. A esas cinco deterministas se les sumaron después tres
+  familias que escriben en la misma tabla: `cruce` (F5), `medicion_grafica` (F5) y
+  `busqueda_dirigida` (2026-09-10). Cada deducción llega con su regla, sus fuentes (dos láminas
+  como mínimo), su valor y su confianza; por debajo de **0,50** —el umbral único desde
+  2026-09-10— no se aplica: se propone o se pregunta.
+- **Lo que tiene fuente entra marcado y reversible**: desde F5 una deducción que llega al umbral
+  nace validada y se aplica en la misma corrida, con el ítem marcado **deducido** y las fuentes de
+  la deducción a la vista. No desaparece el visto bueno: se mudó de «antes de computar» a «después
+  de computar», en la solapa **«Para revisar»** de la bandeja, donde un click la rechaza. Rechazar
+  la devuelve a la bandeja de consultas como dato faltante.
 - Nada estructural ni de seguridad se auto-propone (RF-506).
 - **Memoria de deducciones** en Markdown y **planilla de carpinterías derivada** en XLSX,
   descargables.
