@@ -1100,4 +1100,45 @@ describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
     expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
   });
 
+  it('una corrida que se cae después de cerrar una consulta igual recomputa', async () => {
+    // Sin esto, la consulta queda «resuelta» con números concretos y la planilla
+    // no los tiene: el recompute del final solo corría si el loop entero
+    // terminaba. Corre por `cerradas`, no por `aplicados`, justamente para que
+    // una corrida a medio escribir también se repare.
+    let yaFallo = false;
+    const dbQueFalla = new Proxy(db as object, {
+      get(target, prop) {
+        if (prop === 'insert') {
+          return (tabla: unknown) => {
+            if (tabla === deducciones && !yaFallo) {
+              yaFallo = true;
+              throw new Error('se cayó la base escribiendo la deducción');
+            }
+            return db.insert(tabla as never);
+          };
+        }
+        const valor = Reflect.get(target, prop, target);
+        return typeof valor === 'function' ? valor.bind(target) : valor;
+      },
+    }) as Db;
+
+    await expect(buscarDatosFaltantes(obraId, { db: dbQueFalla, storage })).rejects.toThrow(
+      'se cayó la base escribiendo la deducción',
+    );
+
+    // El recompute corrió igual: sin dato que la sostenga, la consulta que la
+    // corrida había cerrado vuelve a la bandeja en vez de quedar resuelta y vacía.
+    expect(await deduccionesDeLaObra()).toEqual([]);
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.respuestaJson).toBeNull();
+
+    // Y queda escrito qué pasó, en la fila de la corrida.
+    const corrida = await db
+      .select({ diff: auditoria.diffJson })
+      .from(auditoria)
+      .where(and(eq(auditoria.obraId, obraId), eq(auditoria.accion, ACCION_BUSQUEDA)))
+      .then((filas) => filas.at(-1));
+    expect(corrida?.diff).toMatchObject({ fallo: 'se cayó la base escribiendo la deducción' });
+  });
 });

@@ -1222,131 +1222,157 @@ export async function buscarDatosFaltantes(
   /** Objetivos que se buscaron y no estaban: se marcan para no re-pagarlos. */
   const vacios: Pedido[] = [];
 
-  for (const pedido of pedidos) {
-    const armada = armarPropuesta(pedido.objetivo, mejores.get(pedido.objetivo.clave) ?? new Map());
-    if (armada === null) {
-      resultado.sinResultado += 1;
-      vacios.push(pedido);
-      continue;
-    }
+  /**
+   * Cuántas consultas cerró esta corrida para quedárselas, hayan terminado de
+   * escribirse o no.
+   *
+   * No es `resultado.aplicados`, y la diferencia es justo la que decide si el
+   * recompute del final tiene que correr: una consulta cerrada ya le dice al
+   * arquitecto "resuelto, con estos números", así que la planilla **tiene** que
+   * volver a calcularse aunque la corrida se caiga tres pedidos después. Con el
+   * contador de aplicados, una corrida que se moría en el medio dejaba consultas
+   * resueltas y una planilla que no las reflejaba.
+   */
+  let cerradas = 0;
 
-    // El contrato de `valor_propuesto_json` se aplica acá, antes de escribir:
-    // el pipeline no confía en que el provider ya haya saneado. Y el de un dato
-    // de obra tiene una vuelta más: `valor` no es un campo de medida por su
-    // nombre, así que un "no figura" propuesto como altura llega hasta acá.
-    const deDato = pedido.dato === undefined ? armada : propuestaDeDato(armada, pedido.dato);
-    const propuesta = deDato === null ? null : propuestaValida(deDato);
-    if (propuesta === null) {
-      invalidas.push(pedido.objetivo.clave);
-      continue;
-    }
+  /**
+   * El error que cortó el loop, si lo hubo. Se guarda en vez de propagarse en el
+   * acto: hay que cerrar la corrida —auditarla y recomputar lo que ya se aplicó—
+   * antes de volver a tirarlo (ver el final de la función).
+   */
+  let fallo: unknown = null;
 
-    // Se relee la fila: entre pedir el dato y guardarlo pasaron segundos de red
-    // y el arquitecto pudo haber respondido o descartado la consulta. Lo que él
-    // cerró no se toca (regla 3 de la bandeja).
-    const [actual] = await db.select().from(hallazgos).where(eq(hallazgos.id, pedido.hallazgo.id));
-    if (!actual || actual.estado !== 'abierto') {
-      cerradasEnVuelo.push(pedido.objetivo.clave);
-      continue;
-    }
-    // ¿Alcanza para aplicarlo, o hay que preguntar? (§3.1)
-    //
-    // Solo sobre un `targetRef`: aplicar un **dato de obra** es escribir
-    // `datos_obra` —otra tabla, con su `definido_por` y su propio camino de
-    // rechazo—, y una deducción necesita una entidad a la que apuntar
-    // (`deducciones.entidad_id` es `NOT NULL`).
-    const entidadDelPedido =
-      pedido.dato === undefined && actual.targetRef !== null
-        ? await entidadDeLaObra(db, obraId, actual.targetRef.entidadId)
-        : undefined;
-    const aplicable =
-      entidadDelPedido === undefined
-        ? null
-        : valoresAplicables(propuesta, pedido.objetivo.campos, entidadDelPedido);
-
-    // Lo que ya decidió una persona manda, y acá más que en ningún lado: sin
-    // este chequeo, rechazar la deducción reabre el faltante (eso es lo que
-    // hace `rechazarDeduccion`) y la corrida siguiente la vuelve a aplicar. El
-    // rechazo no duraría ni hasta el próximo documento que se suba.
-    const previas =
-      aplicable === null || entidadDelPedido === undefined
-        ? new Map<string, Deduccion>()
-        : await deduccionesDeLaEntidad(db, obraId, entidadDelPedido.id);
-    const decidida = Object.keys(aplicable?.valores ?? {}).some((campo) => {
-      const fila = previas.get(campo);
-      return fila !== undefined && esDecidida(fila);
-    });
-
-    if (aplicable !== null && entidadDelPedido !== undefined && !decidida) {
-      // Cerrar primero, escribir después: ver `cerrarPorAplicacion`.
-      const respuesta = respuestaAplicada(aplicable.valores, propuesta);
-      if (!(await cerrarPorAplicacion(db, actual.id, respuesta))) {
-        cerradasEnVuelo.push(pedido.objetivo.clave);
+  try {
+    for (const pedido of pedidos) {
+      const armada = armarPropuesta(pedido.objetivo, mejores.get(pedido.objetivo.clave) ?? new Map());
+      if (armada === null) {
+        resultado.sinResultado += 1;
+        vacios.push(pedido);
         continue;
       }
 
-      const campos = await escribirDeducciones(
-        db,
-        obraId,
-        entidadDelPedido.id,
-        aplicable,
-        previas,
-      );
-
-      for (const campo of campos) {
-        await auditar(
-          obraId,
-          ACCION_DEDUCCION_APLICADA,
-          `deducciones:${entidadDelPedido.id}.${campo}`,
-          {
-            regla: REGLA_BUSQUEDA,
-            valor: aplicable.valores[campo],
-            confianza: aplicable.confianza,
-            fuentes: aplicable.fuentes.map((fuente) => fuente.laminaId),
-          },
-        );
+      // El contrato de `valor_propuesto_json` se aplica acá, antes de escribir:
+      // el pipeline no confía en que el provider ya haya saneado. Y el de un dato
+      // de obra tiene una vuelta más: `valor` no es un campo de medida por su
+      // nombre, así que un "no figura" propuesto como altura llega hasta acá.
+      const deDato = pedido.dato === undefined ? armada : propuestaDeDato(armada, pedido.dato);
+      const propuesta = deDato === null ? null : propuestaValida(deDato);
+      if (propuesta === null) {
+        invalidas.push(pedido.objetivo.clave);
+        continue;
       }
 
-      await auditar(obraId, ACCION_APLICADA, `hallazgos:${pedido.objetivo.clave}`, {
-        valores: aplicable.valores,
-        confianza: aplicable.confianza,
-        umbral: UMBRAL_CONFIANZA,
-        laminaId: propuesta.fuente?.laminaId ?? null,
-        motivo:
-          'El dato está escrito en la documentación y la lectura alcanza el umbral: entra al ' +
-          'cómputo marcado y reversible en vez de esperar un click.',
+      // Se relee la fila: entre pedir el dato y guardarlo pasaron segundos de red
+      // y el arquitecto pudo haber respondido o descartado la consulta. Lo que él
+      // cerró no se toca (regla 3 de la bandeja).
+      const [actual] = await db.select().from(hallazgos).where(eq(hallazgos.id, pedido.hallazgo.id));
+      if (!actual || actual.estado !== 'abierto') {
+        cerradasEnVuelo.push(pedido.objetivo.clave);
+        continue;
+      }
+      // ¿Alcanza para aplicarlo, o hay que preguntar? (§3.1)
+      //
+      // Solo sobre un `targetRef`: aplicar un **dato de obra** es escribir
+      // `datos_obra` —otra tabla, con su `definido_por` y su propio camino de
+      // rechazo—, y una deducción necesita una entidad a la que apuntar
+      // (`deducciones.entidad_id` es `NOT NULL`).
+      const entidadDelPedido =
+        pedido.dato === undefined && actual.targetRef !== null
+          ? await entidadDeLaObra(db, obraId, actual.targetRef.entidadId)
+          : undefined;
+      const aplicable =
+        entidadDelPedido === undefined
+          ? null
+          : valoresAplicables(propuesta, pedido.objetivo.campos, entidadDelPedido);
+
+      // Lo que ya decidió una persona manda, y acá más que en ningún lado: sin
+      // este chequeo, rechazar la deducción reabre el faltante (eso es lo que
+      // hace `rechazarDeduccion`) y la corrida siguiente la vuelve a aplicar. El
+      // rechazo no duraría ni hasta el próximo documento que se suba.
+      const previas =
+        aplicable === null || entidadDelPedido === undefined
+          ? new Map<string, Deduccion>()
+          : await deduccionesDeLaEntidad(db, obraId, entidadDelPedido.id);
+      const decidida = Object.keys(aplicable?.valores ?? {}).some((campo) => {
+        const fila = previas.get(campo);
+        return fila !== undefined && esDecidida(fila);
       });
 
-      resultado.aplicados += 1;
-      aplicadas.push(pedido.objetivo.clave);
-      continue;
-    }
+      if (aplicable !== null && entidadDelPedido !== undefined && !decidida) {
+        // Cerrar primero, escribir después: ver `cerrarPorAplicacion`.
+        const respuesta = respuestaAplicada(aplicable.valores, propuesta);
+        if (!(await cerrarPorAplicacion(db, actual.id, respuesta))) {
+          cerradasEnVuelo.push(pedido.objetivo.clave);
+          continue;
+        }
+        cerradas += 1;
 
-    if (decidida) yaDecididas.push(pedido.objetivo.clave);
+        const campos = await escribirDeducciones(
+          db,
+          obraId,
+          entidadDelPedido.id,
+          aplicable,
+          previas,
+        );
 
-    if (igualJson(actual.valorPropuestoJson, propuesta)) {
-      // Ya está escrita, idéntica: cuenta como propuesta y no se audita de nuevo.
+        for (const campo of campos) {
+          await auditar(
+            obraId,
+            ACCION_DEDUCCION_APLICADA,
+            `deducciones:${entidadDelPedido.id}.${campo}`,
+            {
+              regla: REGLA_BUSQUEDA,
+              valor: aplicable.valores[campo],
+              confianza: aplicable.confianza,
+              fuentes: aplicable.fuentes.map((fuente) => fuente.laminaId),
+            },
+          );
+        }
+
+        await auditar(obraId, ACCION_APLICADA, `hallazgos:${pedido.objetivo.clave}`, {
+          valores: aplicable.valores,
+          confianza: aplicable.confianza,
+          umbral: UMBRAL_CONFIANZA,
+          laminaId: propuesta.fuente?.laminaId ?? null,
+          motivo:
+            'El dato está escrito en la documentación y la lectura alcanza el umbral: entra al ' +
+            'cómputo marcado y reversible en vez de esperar un click.',
+        });
+
+        resultado.aplicados += 1;
+        aplicadas.push(pedido.objetivo.clave);
+        continue;
+      }
+
+      if (decidida) yaDecididas.push(pedido.objetivo.clave);
+
+      if (igualJson(actual.valorPropuestoJson, propuesta)) {
+        // Ya está escrita, idéntica: cuenta como propuesta y no se audita de nuevo.
+        resultado.propuestos += 1;
+        continue;
+      }
+
+      // Lo que no se puede aplicar queda propuesto y NO entra al cómputo: la
+      // propuesta vive en el hallazgo hasta que alguien la confirme. Y solo si
+      // sigue abierta: el chequeo de arriba mira una foto, este `UPDATE` mira la
+      // fila.
+      if (!(await escribirPropuesta(db, pedido.hallazgo.id, propuesta))) {
+        cerradasEnVuelo.push(pedido.objetivo.clave);
+        continue;
+      }
       resultado.propuestos += 1;
-      continue;
-    }
+      escritas.push(pedido.objetivo.clave);
 
-    // Lo que no se puede aplicar queda propuesto y NO entra al cómputo: la
-    // propuesta vive en el hallazgo hasta que alguien la confirme. Y solo si
-    // sigue abierta: el chequeo de arriba mira una foto, este `UPDATE` mira la
-    // fila.
-    if (!(await escribirPropuesta(db, pedido.hallazgo.id, propuesta))) {
-      cerradasEnVuelo.push(pedido.objetivo.clave);
-      continue;
+      await auditar(obraId, ACCION_PROPUESTA, `hallazgos:${pedido.objetivo.clave}`, {
+        origen: propuesta.origen,
+        valores: propuesta.valores,
+        confianza: propuesta.confianza,
+        laminaId: propuesta.fuente?.laminaId ?? null,
+      });
     }
-    resultado.propuestos += 1;
-    escritas.push(pedido.objetivo.clave);
-
-    await auditar(obraId, ACCION_PROPUESTA, `hallazgos:${pedido.objetivo.clave}`, {
-      origen: propuesta.origen,
-      valores: propuesta.valores,
-      confianza: propuesta.confianza,
-      laminaId: propuesta.fuente?.laminaId ?? null,
-    });
+  } catch (error) {
+    // Lo que ya se cerró queda cerrado y se recomputa igual: ver `cerradas`.
+    fallo = error;
   }
 
   // La marca va después de intentar todas las propuestas: si el provider se
@@ -1365,9 +1391,12 @@ export async function buscarDatosFaltantes(
   // nada y la comparación agregaría un estado más que mantener. No marcar es lo
   // barato y lo honesto: la corrida que sí alcanzó a leer todo marca, y la que
   // no, no.
+  //
+  // Y una corrida que se **cayó** tampoco marca, por lo mismo: `vacios` es lo
+  // que se alcanzó a mirar antes del error, no lo que la documentación no tiene.
   const marcadas: string[] = [];
   const at = new Date().toISOString();
-  for (const pedido of truncado ? [] : vacios) {
+  for (const pedido of truncado || fallo !== null ? [] : vacios) {
     const marca: MarcaBusqueda = {
       campos: pedido.objetivo.campos,
       huella,
@@ -1420,6 +1449,10 @@ export async function buscarDatosFaltantes(
     // validado a mano) el campo: quedan propuestas, y el registro explica por
     // qué una consulta con el dato encontrado no se cerró sola.
     ...(yaDecididas.length > 0 ? { noAplicadasPorDecision: yaDecididas } : {}),
+    // La corrida se cayó en el medio. Queda escrito acá **antes** de volver a
+    // tirar el error: si no, la única huella de una corrida que aplicó tres
+    // consultas y murió en la cuarta sería el stack trace de quien la llamó.
+    ...(fallo === null ? {} : { fallo: fallo instanceof Error ? fallo.message : String(fallo) }),
     // Lo que el cruce pidió releer: queda escrito aunque de esa lámina no salga
     // nada, que es la única manera de saber después si el cruce apuntó bien.
     ...(deps.relecturas !== undefined && deps.relecturas.length > 0
@@ -1430,9 +1463,25 @@ export async function buscarDatosFaltantes(
   // La deducción ya está escrita, pero el ítem lo emite el motor: sin este
   // recompute la abertura quedaba con su deducción validada, la consulta cerrada
   // y ninguna fila en la planilla hasta el próximo recompute que pasara por otro
-  // motivo. Corre **una sola vez y solo si se aplicó algo**: la corrida que no
-  // aplica nada tiene que seguir siendo gratis.
-  if (resultado.aplicados > 0) await recomputarObra(obraId, { db });
+  // motivo. Corre **una sola vez y solo si esta corrida cerró alguna consulta**:
+  // la que no aplica nada tiene que seguir siendo gratis.
+  //
+  // La condición es `cerradas` y no `resultado.aplicados`, y por eso también
+  // está afuera del `try`: una corrida que se cayó a mitad de camino dejó
+  // consultas cerradas diciendo "resuelto, ancho 0,90 m" con una planilla que no
+  // las refleja. El recompute es lo que las emite —o, si el error las dejó a
+  // medio escribir, lo que **reabre** el faltante, porque el hallazgo quedó con
+  // la marca de `cerradoPorElRecompute()`—. Sin esto, un fallo en el cuarto
+  // pedido dejaba los tres primeros resueltos y sin ítem, para siempre.
+  if (cerradas > 0) {
+    try {
+      await recomputarObra(obraId, { db });
+    } catch (error) {
+      // Un recompute que también falla no puede tapar la causa raíz.
+      if (fallo === null) throw error;
+    }
+  }
 
+  if (fallo !== null) throw fallo;
   return resultado;
 }
