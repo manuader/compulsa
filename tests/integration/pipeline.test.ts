@@ -38,18 +38,18 @@ import {
   ACCION_BUSQUEDA_FALLIDA,
   ACCION_PROCESANDO,
   actualizarLamina,
-  descripcionEscalaAsumida,
   descripcionEscalaRelectura,
   PREFIJO_RECOMPUTO_FALLIDO,
   procesarDocumento,
   procesarLamina,
+  RESPUESTA_ESCALA_ASUMIDA,
   subirDocumento,
   TTL_PROCESANDO_MS,
 } from '@/lib/pipeline/procesar';
 import { parsearRefArchivo } from '@/lib/pipeline/refs';
 import type { StorageAdapter } from '@/lib/storage/index';
 import { crearStorageLocal } from '@/lib/storage/local';
-import type { ObraContexto } from '@/types/domain';
+import type { Fuente, ObraContexto } from '@/types/domain';
 
 import { createTestDb } from '../helpers/test-db';
 
@@ -222,6 +222,40 @@ function hallazgoPorClave(clave: string) {
     .from(hallazgos)
     .where(and(eq(hallazgos.obraId, obraId), eq(hallazgos.clave, clave)))
     .then((filas) => filas[0]);
+}
+
+/**
+ * La consulta de escala asumida tal cual la dejaba abierta una corrida anterior
+ * a este cambio: misma clave, supuesto no bloqueante con la escala del rótulo
+ * propuesta. Es el caso que hay que cerrar solo — en la obra que originó el
+ * cambio son 25 filas esperando un click que ya no hace falta.
+ */
+async function consultaViejaDeEscala(lamina: Lamina) {
+  const fuentes: Fuente[] = [
+    { laminaId: lamina.id, bbox: [0, 0, 1, 1], detalle: 'Lámina completa' },
+  ];
+  const [fila] = await db
+    .insert(hallazgos)
+    .values({
+      obraId,
+      clave: `escala.${lamina.id}`,
+      tipo: 'supuesto',
+      rubro: null,
+      checklistItem: 'escala',
+      descripcion:
+        `Leí la escala ${lamina.escala} en el rótulo pero no la pude verificar ` +
+        'contra cotas. Analicé la lámina asumiendo esa escala: confirmala o corregila.',
+      laminasJson: fuentes,
+      targetRef: null,
+      bloqueante: false,
+      valorPropuestoJson: {
+        valores: { escala: lamina.escala ?? '' },
+        origen: 'rotulo',
+        confianza: 0.9,
+      },
+    })
+    .returning();
+  return fila;
 }
 
 beforeEach(async () => {
@@ -859,30 +893,82 @@ describe('escala declarada pero no verificada (decisión 1)', () => {
     expect(items.find((i) => i.claveItem === 'seco.placas')?.cantCompra).toBe(25.92);
   });
 
-  it('la consulta pasa a ser un supuesto no bloqueante con la escala propuesta', async () => {
+  /**
+   * El segundo tiempo del mismo reclamo, con los números de la obra real: en
+   * Segurola 2580 la categoría más grande de la bandeja era **escala, 25 de
+   * 76** — una consulta por lámina, y las 25 láminas declaraban `1:50` en el
+   * rótulo. El sistema ya lo había leído y ya había computado con eso. El
+   * supuesto no bloqueaba, pero igual le pedía 25 clicks para confirmar 25
+   * veces lo mismo que él ya veía escrito. Eso es fricción, no provenance: lo
+   * que no se verificó lo dice el badge de la fila, en la planilla, que es
+   * donde mira los números.
+   */
+  it('no queda ninguna consulta de escala: el rótulo ya la dijo', async () => {
     const documento = await subirYProcesar('escala-declarada.pdf');
     const [lamina] = await laminasDe(documento.id);
 
-    const consulta = await hallazgoPorClave(`escala.${lamina.id}`);
-    expect(consulta.estado).toBe('abierto');
-    expect(consulta.tipo).toBe('supuesto');
-    expect(consulta.bloqueante).toBe(false);
-    // La escala no es un campo de ninguna entidad: se confirma con su botón.
-    expect(consulta.targetRef).toBeNull();
-    expect(consulta.valorPropuestoJson).toEqual({
-      valores: { escala: '1:20' },
-      origen: 'rotulo',
-      confianza: 0.9,
-    });
-    expect(consulta.descripcion).toBe(descripcionEscalaAsumida('1:20'));
+    expect((await clavesDeHallazgos()).filter((c) => c.startsWith('escala.'))).toEqual([]);
+    // Y sigue sin verificar: el ítem se computó sobre una escala asumida y la
+    // planilla lo marca (`escalaAsumidaDelItem`, que mira estos dos campos).
+    expect(lamina.escalaConfiable).toBe(false);
+    expect(lamina.escala).toBe('1:20');
   });
 
-  it('el supuesto abierto no frena la aprobación del rubro (RF-404)', async () => {
+  it('nada frena la aprobación del rubro (RF-404)', async () => {
     await subirYProcesar('escala-declarada.pdf');
 
     const filas = await db.select().from(hallazgos).where(eq(hallazgos.obraId, obraId));
-    expect(filas.some((f) => f.clave.startsWith('escala.') && f.estado === 'abierto')).toBe(true);
+    expect(filas.some((f) => f.clave.startsWith('escala.') && f.estado === 'abierto')).toBe(false);
     expect(puedeAprobarRubro('seco', filas)).toEqual({ ok: true, bloqueantes: 0 });
+  });
+
+  it('la que quedó abierta de una corrida anterior se cierra sola, y sin dueño', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    await consultaViejaDeEscala(lamina);
+
+    await procesarLamina(lamina.id, { db, storage });
+
+    const cerrada = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(cerrada.estado).toBe('respondido');
+    expect(cerrada.respuestaJson).toEqual({ ...RESPUESTA_ESCALA_ASUMIDA });
+    // Sin dueño: la cerró el sistema, no una persona. Es la marca que separa
+    // "esto lo resolvió una corrida" de "esto lo decidió el arquitecto".
+    expect(cerrada.resueltoPor).toBeNull();
+  });
+
+  it('lo que cerró una persona no se pisa', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    const vieja = await consultaViejaDeEscala(lamina);
+    await db
+      .update(hallazgos)
+      .set({
+        estado: 'descartado',
+        respuestaJson: { nota: 'la corrijo cuando llegue la revisión B' },
+        resueltoPor: usuarioId,
+      })
+      .where(eq(hallazgos.id, vieja.id));
+
+    await procesarLamina(lamina.id, { db, storage });
+
+    const despues = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(despues.estado).toBe('descartado');
+    expect(despues.respuestaJson).toEqual({ nota: 'la corrijo cuando llegue la revisión B' });
+    expect(despues.resueltoPor).toBe(usuarioId);
+  });
+
+  it('reprocesar no abre nada ni deja un diff fantasma', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+
+    const antes = (await todaLaAuditoria()).length;
+    await procesarDocumento(documento.id, { db, storage });
+
+    expect((await clavesDeHallazgos()).filter((c) => c.startsWith('escala.'))).toEqual([]);
+    const escrituras = (await todaLaAuditoria())
+      .slice(antes)
+      .filter((fila) => ESCRITURAS_DE_DATOS.has(fila.accion));
+    expect(escrituras).toEqual([]);
   });
 
   it('sin ninguna escala declarada sigue bloqueando, igual que siempre', async () => {
@@ -960,10 +1046,19 @@ describe('una planilla sin escala declarada se lee igual', () => {
   });
 });
 
+/**
+ * Confirmar la escala asumida, que sigue estando: lo que desapareció es la
+ * **consulta**, no el botón. El arquitecto confirma o corrige desde el visor y
+ * desde el expediente, y una obra procesada antes del cambio todavía tiene su
+ * fila abierta hasta que se la reprocesa — por eso los tests que la necesitan
+ * la siembran con `consultaViejaDeEscala`, que es exactamente lo que dejaba la
+ * corrida vieja.
+ */
 describe('confirmar la escala asumida', () => {
   it('confirmar la misma escala no vuelve a llamar al modelo', async () => {
     const documento = await subirYProcesar('escala-declarada.pdf');
     const [lamina] = await laminasDe(documento.id);
+    await consultaViejaDeEscala(lamina);
     expect(await procesamientosDe(lamina.id)).toBe(1);
 
     const espia = providerEspia();
@@ -998,6 +1093,7 @@ describe('confirmar la escala asumida', () => {
   it('corregirla a otro valor sí re-analiza la lámina', async () => {
     const documento = await subirYProcesar('escala-declarada.pdf');
     const [lamina] = await laminasDe(documento.id);
+    await consultaViejaDeEscala(lamina);
 
     const despues = await actualizarLamina(
       db,
@@ -1044,7 +1140,11 @@ describe('confirmar la escala asumida', () => {
   it('desde la bandeja, confirmar el supuesto tampoco re-analiza', async () => {
     const documento = await subirYProcesar('escala-declarada.pdf');
     const [lamina] = await laminasDe(documento.id);
-    const consulta = await hallazgoPorClave(`escala.${lamina.id}`);
+    // El análisis ya no abre esta consulta, pero las obras que se procesaron
+    // antes del cambio tienen la fila abierta hasta que se las reprocesa, y
+    // desde la bandeja se sigue pudiendo contestar: el camino tiene que
+    // aguantar. Acá está sembrada tal cual la dejaba la corrida vieja.
+    const consulta = await consultaViejaDeEscala(lamina);
 
     const espia = providerEspia();
     const resultado = await responderHallazgo(
