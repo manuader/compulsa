@@ -51,8 +51,10 @@ export interface EntidadDetectada {
   atributos: Record<string, number | string | boolean | null>;
 }
 // Atributos convencionales por tipo (claves exactas):
-//   ambiente:  superficieM2, perimetroM, alturaM?, vanosM2?,
+//   ambiente:  superficieM2, perimetroM, alturaM?, vanosM2?, anchoM?, largoM?,
 //              nivel?, solado?, zocalo?, cielorraso?, revestimiento?, alturaRevestimientoM?
+//              `anchoM` y `largoM` son las DOS cotas escritas que acotan el local (no una
+//              estimación): con las dos, `derivar.ts` saca superficie y perímetro solo.
 //   abertura:  tag, tipologia ('ventana'|'puerta'|'paño fijo'), anchoM?, altoM?, material?, vidrio?
 //   tabique:   largoM, alturaM?, caras? (default 2), tipo ('durlock')
 //   muro:      largoM, alturaM?, espesorM?, tipo ('mamposteria')
@@ -285,6 +287,20 @@ export function faseVencida(fase: FaseAnalisis | null, ahora: number = Date.now(
   const desde = Date.parse(fase.desde);
   if (!Number.isFinite(desde)) return false;
   return ahora - desde > TTL_FASE_ANALISIS_MS;
+}
+
+// ---------------------------------------------------------------------------
+// El sistema ya lo sabe: la aritmética del plano.
+// ---------------------------------------------------------------------------
+
+/** Una medida derivada de otras dos que el plano acota. Ver `src/lib/computo/derivar.ts`. */
+export interface DerivacionMedida {
+  campo: string;                 // 'superficieM2' | 'perimetroM'
+  valor: number;
+  /** Los campos que se multiplicaron o sumaron, para citarlos en el método. */
+  operandos: string[];
+  /** Texto es-AR: "ancho 3,20 m × largo 4,10 m, acotados en la planta". */
+  metodo: string;
 }
 
 // ---------------------------------------------------------------------------

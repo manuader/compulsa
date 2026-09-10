@@ -76,6 +76,7 @@ import {
   type DatosObraResueltos,
   type EntidadPersistida,
 } from '@/lib/computo/engine';
+import { camposDerivables, derivarMedidas } from '@/lib/computo/derivar';
 import { fuenteDeEntidad, unirFuentes } from '@/lib/computo/presentacion';
 import {
   unificarPorElemento,
@@ -866,6 +867,103 @@ export function mergearAportes(
   return merged;
 }
 
+// ---------------------------------------------------------------------------
+// La aritmética del plano (§3.2): derivar antes de preguntar
+// ---------------------------------------------------------------------------
+
+/** La misma precedencia del §5.5 que usa el motor: cuanto más alto, más débil. */
+const PESO_ORIGEN: Record<Origen, number> = {
+  explicito: 0,
+  supuesto: 1,
+  deducido: 2,
+  inferido: 3,
+};
+
+/** El peor de dos orígenes, que es el que corresponde arrastrar. */
+function peorOrigen(a: Origen, b: Origen): Origen {
+  return PESO_ORIGEN[b] > PESO_ORIGEN[a] ? b : a;
+}
+
+/**
+ * Las entidades con lo que el plano ya acota **calculado**, más el mapa de
+ * orígenes que corresponde.
+ *
+ * Es un eslabón más de la cadena de respaldo del §5.2, y su lugar en ella es
+ * exacto: **atributo explícito → derivación → dato de obra → medición gráfica →
+ * consulta**. Un ambiente que dice 3,20 × 4,10 no necesita que nadie le
+ * confirme sus 13,12 m²; preguntárselo al arquitecto es pedirle que haga a mano
+ * la cuenta que tiene delante (Segurola 2580, §3.2 del diseño).
+ *
+ * Tres cosas que la implementación decide y conviene leer antes de tocarla:
+ *
+ *  - **Es una capa, no una escritura.** Nada de esto va a `entidades` ni a
+ *    `deducciones`: la derivación es una función pura de los atributos que ya
+ *    están guardados, así que volver a correr el recompute da exactamente lo
+ *    mismo y no hay diff que auditar. Lo que sí queda auditado es su efecto: el
+ *    ítem y el hallazgo que cambian, por el camino de siempre.
+ *  - **Le gana a la medición gráfica, y por eso le libera el campo.** Un
+ *    `superficieM2` que entró midiendo el rectángulo del dibujo (origen
+ *    `inferido`) se saca de la entrada antes de derivar: ese rectángulo puede
+ *    ser el del rótulo del local y no el del local (ver la cabecera de
+ *    `derivar.ts`), y una cuenta entre dos cotas escritas está un escalón más
+ *    arriba. Si la derivación no sale, la medición queda intacta.
+ *  - **No lava el origen de sus operandos.** Derivar de un `largoM` que se midió
+ *    sobre el dibujo no vuelve documentado al resultado: el campo derivado sale
+ *    con el **peor** origen entre `deducido` y el de las dos cotas que usó.
+ *
+ * Las fuentes del ítem no hay que agregarlas acá: el valor viaja como atributo
+ * de la entidad, así que la plantilla cita su lámina y su bbox como con
+ * cualquier dato escrito (P1), que es justamente de donde salieron las cotas.
+ */
+export function aplicarDerivaciones(
+  entidades: readonly EntidadPersistida[],
+  campos: CamposDeducidos,
+): { entidades: EntidadPersistida[]; campos: CamposDeducidos } {
+  const merged = new Map<string, Map<string, Origen>>();
+  for (const [id, suyos] of campos) merged.set(id, new Map(suyos));
+  let hubo = false;
+
+  const salida = entidades.map((entidad) => {
+    const suyos = campos.get(entidad.id);
+    // Lo que puso la medición gráfica no le tapa el lugar a la derivación.
+    const medidos = camposDerivables(entidad.tipo).filter(
+      (campo) => suyos?.get(campo) === 'inferido',
+    );
+    const entrada =
+      medidos.length === 0
+        ? entidad
+        : { ...entidad, atributos: sinAtributos(entidad.atributos, medidos) };
+
+    const derivadas = derivarMedidas(entrada);
+    if (derivadas.length === 0) return entidad;
+
+    hubo = true;
+    // Se parte de los atributos **originales**: un campo medido que la
+    // derivación no llegó a cubrir se queda como estaba, con su marca.
+    const atributos = { ...entidad.atributos };
+    const propios = merged.get(entidad.id) ?? new Map<string, Origen>();
+    for (const derivada of derivadas) {
+      atributos[derivada.campo] = derivada.valor;
+      const operandos = derivada.operandos.map((campo) => suyos?.get(campo) ?? 'explicito');
+      propios.set(derivada.campo, operandos.reduce(peorOrigen, 'deducido' as Origen));
+    }
+    merged.set(entidad.id, propios);
+    return { ...entidad, atributos };
+  });
+
+  return hubo ? { entidades: salida, campos: merged } : { entidades: [...entidades], campos };
+}
+
+/** Los mismos atributos, sin los campos que se le dejan libres a la derivación. */
+function sinAtributos(
+  atributos: EntidadPersistida['atributos'],
+  campos: readonly string[],
+): EntidadPersistida['atributos'] {
+  const restantes = { ...atributos };
+  for (const campo of campos) delete restantes[campo];
+  return restantes;
+}
+
 /**
  * Cómo se nombra cada nivel de evidencia en una consulta.
  *
@@ -1501,6 +1599,13 @@ export async function recomputarObra(
   );
   const camposUnificados = mergearAportes(camposDeducidos, aportes);
 
+  // La aritmética del plano (§3.2): lo que el dibujo acota se calcula antes de
+  // preguntarlo. Va después de unificar —la cota puede venir de la lámina
+  // hermana— y antes del motor, que es donde la cadena de respaldo del §5.2 la
+  // espera: atributo explícito → derivación → dato de obra → medición gráfica →
+  // consulta.
+  const derivado = aplicarDerivaciones(unificadas, camposUnificados);
+
   // Tres cosas que el motor no adivina y el pipeline sí sabe:
   //  - `plantillasConConfig(config)`: el desperdicio por rubro es configurable
   //    por estudio (P2 del PRD), y sin esto el formulario de configuración
@@ -1512,10 +1617,10 @@ export async function recomputarObra(
   //    respaldo de un campo que la entidad no trae — sin ellos, cuatro tabiques
   //    del mismo local abren cuatro consultas por la misma altura.
   const { items, hallazgos: detectados } = computarObraConPlantillas(
-    unificadas,
+    derivado.entidades,
     obra.tipo,
     plantillasConConfig(config),
-    { camposDeducidos: camposUnificados, laminas: planos, datosObra: datos },
+    { camposDeducidos: derivado.campos, laminas: planos, datosObra: datos },
   );
 
   // Las contradicciones son hallazgos como cualquier otro: se emiten en esta
