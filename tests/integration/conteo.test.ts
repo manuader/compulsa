@@ -401,6 +401,30 @@ describe('el cap y las sumas', () => {
     expect(MAX_LAMINAS_POR_CONTEO).toBe(8);
   });
 
+  it('el cap se cumple de verdad: con doce plantas se abren ocho', async () => {
+    // Afirmar que la constante vale 8 no prueba que alguien la mire. Y acá lo
+    // que se limita es la plata del arquitecto: cada planta que se abre es una
+    // llamada al modelo. El hermano de este módulo —la búsqueda dirigida— tiene
+    // su propio test de cap por la misma razón.
+    const [planta] = await laminasDeLaObra();
+    const { id: _id, ...resto } = planta;
+    for (let i = 0; i < 11; i += 1) {
+      await db.insert(laminas).values({ ...resto, numeroPagina: 10 + i });
+    }
+
+    const abiertas: string[] = [];
+    const provider: ConteoProvider = {
+      nombre: 'conteo-que-cuenta-llamadas',
+      async contarEnLamina(lamina) {
+        abiertas.push(lamina.laminaId);
+        return [];
+      },
+    };
+    await contarEnPlantas(obraId, { db, storage, provider });
+
+    expect(abiertas).toHaveLength(MAX_LAMINAS_POR_CONTEO);
+  });
+
   it('suma lo de cada planta: la misma carpintería puede estar en dos pisos', async () => {
     // Se duplica la planta para simular el primer piso: dos láminas `planta`
     // analizadas, cada una con su conteo.
