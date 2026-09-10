@@ -60,6 +60,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 
 import * as schema from '@/db/schema';
 import { resetDb, setDbForTests, type Db } from '@/db/client';
+import type { StorageAdapter } from '@/lib/storage/index';
 import {
   auditoria,
   computoItems,
@@ -70,6 +71,11 @@ import {
   usuarios,
 } from '@/db/schema';
 import { crearProviderMock, getAnalysisProvider } from '@/lib/analysis/index';
+import { crearProviderBusquedaMock } from '@/lib/analysis/busqueda-mock';
+import { crearProviderConteoMock } from '@/lib/analysis/conteo-mock';
+import { crearProviderCruceMock } from '@/lib/analysis/cruce-mock';
+import { buscarDatosFaltantes } from '@/lib/pipeline/busqueda';
+import { contarEnPlantas } from '@/lib/pipeline/conteo';
 import { procesarDocumento, subirDocumento } from '@/lib/pipeline/procesar';
 import { crearStorageLocal } from '@/lib/storage/local';
 
@@ -130,6 +136,27 @@ async function main(): Promise<void> {
   // que gasta plata no puede depender de una variable de entorno implícita.
   const provider = conMock ? crearProviderMock() : getAnalysisProvider();
 
+  /**
+   * Con `--mock` hay que apagar **las seis familias**, no solo la de láminas.
+   *
+   * Las otras tres —cruce, búsqueda dirigida y conteo— no se inyectan por
+   * default: sus `get*Provider()` miran `ANTHROPIC_API_KEY` y devuelven el
+   * provider real. O sea que `COMPULSA_PROVIDER=mock` en un shell con la key
+   * exportada —justo el que arma la instrucción de arriba— cobraba **hasta 17
+   * llamadas**: 1 del cruce (la más cara del pipeline), 8 de búsqueda y 8 de
+   * conteo. La frase «sin gastar un peso» estaba escrita en tres lugares y era
+   * condicionalmente falsa.
+   */
+  const mocks = conMock
+    ? {
+        cruce: crearProviderCruceMock(),
+        buscar: (obraId: string, deps: { db: Db; storage: StorageAdapter }) =>
+          buscarDatosFaltantes(obraId, { ...deps, provider: crearProviderBusquedaMock() }),
+        contar: (obraId: string, deps: { db: Db; storage: StorageAdapter }) =>
+          contarEnPlantas(obraId, { ...deps, provider: crearProviderConteoMock() }),
+      }
+    : {};
+
   const bytes = await readFile(path.resolve(process.cwd(), ruta));
   const db = await baseEnMemoria();
   setDbForTests(db);
@@ -163,7 +190,7 @@ async function main(): Promise<void> {
     const arranque = Date.now();
 
     const documento = await subirDocumento(db, storage, obra.id, usuario.id, archivo);
-    await procesarDocumento(documento.id, { db, storage, provider });
+    await procesarDocumento(documento.id, { db, storage, provider, ...mocks });
 
     const segundos = Math.round((Date.now() - arranque) / 1000);
 
