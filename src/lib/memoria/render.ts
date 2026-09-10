@@ -158,6 +158,7 @@ const ETIQUETA_REGLA: Record<ReglaDeduccion, string> = {
   cierre_cotas: 'Cierre de cotas',
   cruce: 'Cruce de información del expediente',
   medicion_grafica: 'Medición gráfica sobre el dibujo',
+  busqueda_dirigida: 'Búsqueda dirigida en la documentación',
 };
 
 /** La memoria de obra completa, en markdown es-AR y sin dependencias. */
