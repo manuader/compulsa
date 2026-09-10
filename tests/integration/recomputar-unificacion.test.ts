@@ -205,6 +205,12 @@ describe('recompute · el mismo elemento en dos láminas se computa una vez', ()
    * expediente CON `elemento_id`— computa los 26 m² correctos. Este caso queda
    * escrito como está, con el 52 a la vista, para que el día que la unificación
    * se rompa el test lo diga en vez de taparlo con una consulta.
+   *
+   * Lo que sí cambió: el doble cómputo **ya no pasa en silencio**. El chequeo
+   * de sanidad `posible_duplicado` (`src/lib/computo/sanity.ts`) ve el mismo
+   * `tabique T1` en dos láminas distintas sin `elemento_id` que los una, y abre
+   * un aviso no bloqueante. Es la red explícita que reemplaza a la que el
+   * umbral de 0,70 tendía sin que nadie la hubiera diseñado.
    */
   it('sin `elemento_id` son dos tabiques y hoy se computan los dos: 52 m², el doble', async () => {
     await db.update(entidades).set({ elementoId: null }).where(eq(entidades.obraId, obraId));
@@ -222,7 +228,10 @@ describe('recompute · el mismo elemento en dos láminas se computa una vez', ()
       .select({ clave: hallazgos.clave })
       .from(hallazgos)
       .where(and(eq(hallazgos.obraId, obraId), eq(hallazgos.estado, 'abierto')));
-    expect(abiertas.map((fila) => fila.clave)).not.toContain('seco.largo_tabiques.T1');
+    const claves = abiertas.map((fila) => fila.clave);
+    expect(claves).not.toContain('seco.largo_tabiques.T1');
+    // Pero el doble cómputo queda dicho: un aviso, no una consulta bloqueante.
+    expect(claves).toContain('sanity.posible_duplicado.tabique.T1');
   });
 
   it('el resumen ejecutivo cuenta lo mismo que la planilla', async () => {
