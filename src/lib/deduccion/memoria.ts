@@ -33,6 +33,7 @@ export const TITULO_REGLA: Record<ReglaDeduccion, string> = {
   cierre_cotas: 'Cierre de cotas',
   cruce: 'Cruce de información del expediente',
   medicion_grafica: 'Medición gráfica sobre el dibujo',
+  busqueda_dirigida: 'Búsqueda dirigida en la documentación',
 };
 
 const ESTADO_LEGIBLE: Record<EstadoDeduccion, string> = {

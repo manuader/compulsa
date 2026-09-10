@@ -1,0 +1,1 @@
+ALTER TYPE "public"."regla_deduccion" ADD VALUE 'busqueda_dirigida';

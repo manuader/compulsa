@@ -24,17 +24,23 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setDbForTests, type Db } from '@/db/client';
 import {
   auditoria,
+  computoItems,
+  deducciones,
   entidades,
   estudios,
   hallazgos,
   laminas,
   obras,
   usuarios,
+  type Deduccion,
   type Hallazgo,
   type Lamina,
 } from '@/db/schema';
 import type { BusquedaProvider } from '@/lib/analysis/busqueda-tipos';
+import { rechazarDeduccion } from '@/lib/deduccion/persistencia';
+import { UMBRAL_CONFIANZA } from '@/lib/hallazgos/taxonomia';
 import {
+  ACCION_APLICADA,
   ACCION_BUSQUEDA,
   ACCION_SIN_RESULTADO,
   buscarDatosFaltantes,
@@ -42,6 +48,7 @@ import {
   huellaDocumentacion,
   laminasCandidatas,
   MAX_LAMINAS_POR_BUSQUEDA,
+  REGLA_BUSQUEDA,
 } from '@/lib/pipeline/busqueda';
 import { procesarDocumento, subirDocumento } from '@/lib/pipeline/procesar';
 import { recomputarObra } from '@/lib/pipeline/recomputar';
@@ -87,6 +94,28 @@ function laminasDeLaObra(): Promise<Lamina[]> {
     .from(laminas)
     .where(eq(laminas.obraId, obraId))
     .orderBy(laminas.numeroPagina);
+}
+
+/**
+ * Los ítems **activos** de la obra. El filtro por estado no es cosmético: el
+ * recompute no borra un ítem que dejó de computarse, lo anula, así que sin él un
+ * ítem revertido sigue apareciendo acá para siempre.
+ */
+function itemsDeLaObra(): Promise<Array<{ claveItem: string; origen: string }>> {
+  return db
+    .select({ claveItem: computoItems.claveItem, origen: computoItems.origen })
+    .from(computoItems)
+    .where(and(eq(computoItems.obraId, obraId), eq(computoItems.estado, 'activo')))
+    .orderBy(computoItems.claveItem);
+}
+
+/** Las deducciones de la obra, en orden estable por campo. */
+function deduccionesDeLaObra(): Promise<Deduccion[]> {
+  return db
+    .select()
+    .from(deducciones)
+    .where(eq(deducciones.obraId, obraId))
+    .orderBy(deducciones.campo);
 }
 
 function todaLaAuditoria(): Promise<Array<{ accion: string; targetRef: string | null }>> {
@@ -167,13 +196,34 @@ describe('buscarDatosFaltantes', () => {
     expect(resultado).toEqual({
       objetivos: 1,
       laminasConsultadas: 1,
-      propuestos: 1,
+      // El fixture las devuelve a 0,85: por encima del umbral se aplican, no se
+      // proponen (§3.1). El caso "propone" tiene su propio describe más abajo.
+      propuestos: 0,
+      aplicados: 1,
       sinResultado: 0,
     });
   });
 
-  it('deja el ancho y el alto propuestos, con lámina y bbox, sin cerrar la consulta', async () => {
-    await buscarDatosFaltantes(obraId, { db, storage });
+  it('lo que NO alcanza el umbral queda propuesto con lámina y bbox, sin cerrar la consulta', async () => {
+    await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: {
+        nombre: 'busqueda-test',
+
+        async buscarDatos(_lamina, objetivos) {
+          return objetivos.flatMap((objetivo) =>
+            objetivo.campos.map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: campo === 'anchoM' ? 0.9 : 2.05,
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza: 0.45,
+            })),
+          );
+        },
+      },
+    });
 
     const [, det00] = await laminasDeLaObra();
     const consulta = await hallazgoPorClave(CLAVE);
@@ -182,26 +232,43 @@ describe('buscarDatosFaltantes', () => {
     expect(consulta?.valorPropuestoJson).toEqual({
       valores: { anchoM: 0.9, altoM: 2.05 },
       fuente: { laminaId: det00.id, bbox: [0.1, 0.3, 0.3, 0.04] },
-      confianza: 0.85,
+      confianza: 0.45,
       origen: 'busqueda_dirigida',
     });
   });
 
-  it('NO escribe el dato en la entidad (P4): entra recién cuando el arquitecto confirma', async () => {
-    await buscarDatosFaltantes(obraId, { db, storage });
+  it('una propuesta por debajo del umbral no entra al cómputo por ningún lado (P4)', async () => {
+    await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: {
+        nombre: 'busqueda-test',
+
+        async buscarDatos(_lamina, objetivos) {
+          return objetivos.flatMap((objetivo) =>
+            objetivo.campos.map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: campo === 'anchoM' ? 0.9 : 2.05,
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza: 0.45,
+            })),
+          );
+        },
+      },
+    });
 
     const [fp01] = await db.select().from(entidades).where(eq(entidades.obraId, obraId));
     expect(fp01.atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
     expect(fp01.confianza).toBe(0.9);
+    // Ni entidad ni deducción: lo que no llega al umbral se pregunta.
+    expect(await deduccionesDeLaObra()).toEqual([]);
   });
 
-  it('audita la propuesta y la corrida', async () => {
+  it('audita la corrida', async () => {
     await buscarDatosFaltantes(obraId, { db, storage });
 
     const filas = await todaLaAuditoria();
-    expect(filas.filter((f) => f.accion === 'hallazgo_valor_propuesto')).toEqual([
-      { accion: 'hallazgo_valor_propuesto', targetRef: `hallazgos:${CLAVE}` },
-    ]);
     expect(filas.filter((f) => f.accion === 'busqueda_dirigida')).toEqual([
       { accion: 'busqueda_dirigida', targetRef: `obras:${obraId}` },
     ]);
@@ -217,14 +284,36 @@ describe('buscarDatosFaltantes', () => {
       objetivos: 0,
       laminasConsultadas: 0,
       propuestos: 0,
+      aplicados: 0,
       sinResultado: 0,
     });
     expect((await todaLaAuditoria()).length).toBe(antes);
   });
 
   it('un recompute posterior no borra la propuesta (decisión 8)', async () => {
-    await buscarDatosFaltantes(obraId, { db, storage });
+    // Con una lectura floja —la que sigue siendo propuesta— el merge del
+    // recompute tiene que conservarla igual que siempre.
+    await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: {
+        nombre: 'busqueda-test',
+
+        async buscarDatos(_lamina, objetivos) {
+          return objetivos.flatMap((objetivo) =>
+            objetivo.campos.map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: campo === 'anchoM' ? 0.9 : 2.05,
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza: 0.45,
+            })),
+          );
+        },
+      },
+    });
     const propuesta = (await hallazgoPorClave(CLAVE))?.valorPropuestoJson;
+    expect(propuesta).not.toBeNull();
 
     await recomputarObra(obraId, { db });
     await recomputarObra(obraId, { db });
@@ -298,6 +387,7 @@ describe('buscarDatosFaltantes', () => {
       objetivos: 1,
       laminasConsultadas: 2,
       propuestos: 0,
+      aplicados: 0,
       sinResultado: 1,
     });
     expect((await hallazgoPorClave(CLAVE))?.valorPropuestoJson).toBeNull();
@@ -595,6 +685,7 @@ describe('buscarDatosFaltantes', () => {
     });
 
     expect(resultado.propuestos).toBe(0);
+    expect(resultado.aplicados).toBe(0);
     const despues = await hallazgoPorClave(CLAVE);
     expect(despues?.estado).toBe('respondido');
     expect(despues?.valorPropuestoJson).toBeNull();
@@ -648,5 +739,406 @@ describe('escribirPropuesta · el UPDATE condicional', () => {
     expect(
       await escribirPropuesta(db, '00000000-0000-0000-0000-000000000000', { ...PROPUESTA }),
     ).toBe(false);
+  });
+});
+
+/**
+ * §3.1: la búsqueda **aplica**, no solo propone.
+ *
+ * La consulta que originó el cambio, textual, sobre la obra real:
+ *
+ *     «No encontré el ancho ni el alto de FP01»
+ *     Alto (m): 2,6 · Ancho (m): 3,23
+ *
+ * Dice que no lo encontró y lo muestra abajo. La búsqueda tiene la mejor
+ * provenance que produce el sistema —lámina, recuadro y confianza— y era la
+ * única familia que quedaba afuera de la regla de F5: lo que tiene fuente entra
+ * marcado y reversible.
+ *
+ * **Marcado y reversible es la mitad del contrato, y es la que casi se pierde.**
+ * La primera versión de esto escribía el dato en `entidades.atributos_json` —el
+ * camino de `validarDeduccion`, o sea el de la confirmación de una persona— y
+ * así el número entraba al cómputo sin marca de origen, sin aparecer en la
+ * solapa «Para revisar» y sin ninguna fila que rechazar para deshacerlo. Ahora
+ * deja una **deducción validada sin validador**, igual que el cruce: el overlay
+ * la aplica, la solapa la lista y `rechazarDeduccion` la revierte. Los tests de
+ * abajo cubren las tres cosas por separado, porque las tres se pueden romper por
+ * separado.
+ */
+describe('la búsqueda aplica lo que encuentra (§3.1)', () => {
+  /** Un provider que contesta las dos medidas de FP01 con la confianza que se le pida. */
+  function providerCon(confianza: number, campos?: readonly string[]): BusquedaProvider {
+    return {
+      nombre: 'busqueda-test',
+
+      async buscarDatos(_lamina, objetivos) {
+        return objetivos.flatMap((objetivo) =>
+          objetivo.campos
+            .filter((campo) => campos === undefined || campos.includes(campo))
+            .map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: campo === 'anchoM' ? 0.9 : 2.05,
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza,
+            })),
+        );
+      },
+    };
+  }
+
+  function fp01(): Promise<{
+    atributosJson: Record<string, unknown>;
+    fuentesJson: unknown[];
+    id: string;
+  }> {
+    return db
+      .select()
+      .from(entidades)
+      .where(eq(entidades.obraId, obraId))
+      .then(([fila]) => fila);
+  }
+
+  /** El actor que decide en la bandeja: rechazar es de `colaborador` para arriba. */
+  function actor(): { usuarioId: string; email: string; rol: 'titular' } {
+    return { usuarioId, email: 'arq@estudiosur.ar', rol: 'titular' };
+  }
+
+  it('deja una deducción validada por campo, sin validador y con la lámina donde la leyó', async () => {
+    const resultado = await buscarDatosFaltantes(obraId, { db, storage });
+
+    expect(resultado).toEqual({
+      objetivos: 1,
+      laminasConsultadas: 1,
+      propuestos: 0,
+      aplicados: 1,
+      sinResultado: 0,
+    });
+
+    const [, det00] = await laminasDeLaObra();
+    const entidad = await fp01();
+    const filas = await deduccionesDeLaObra();
+
+    expect(filas.map((fila) => fila.campo)).toEqual(['altoM', 'anchoM']);
+    for (const fila of filas) {
+      expect(fila.entidadId).toBe(entidad.id);
+      expect(fila.regla).toBe(REGLA_BUSQUEDA);
+      // Las dos marcas de «lo decidió el sistema»: es lo que hace que el overlay
+      // la aplique, que la solapa «Para revisar» la liste y que se pueda
+      // rechazar.
+      expect(fila.estado).toBe('validada');
+      expect(fila.validadoPor).toBeNull();
+      expect(fila.confianza).toBe(0.85);
+      // P1: el dato y de dónde salió son la misma cosa.
+      expect(fila.fuentesJson).toEqual([{ laminaId: det00.id, bbox: [0.1, 0.3, 0.3, 0.04] }]);
+    }
+    expect(filas.map((fila) => fila.valorJson)).toEqual([{ altoM: 2.05 }, { anchoM: 0.9 }]);
+  });
+
+  it('NO escribe el atributo de la entidad: escribirlo sería la firma de una persona', async () => {
+    await buscarDatosFaltantes(obraId, { db, storage });
+
+    // El dato se computa por el overlay del recompute, no porque esté acá. Si
+    // estuviera acá, rechazar la deducción no lo sacaría del cómputo.
+    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
+  });
+
+  it('cierra la consulta con la respuesta automática y SIN quién la resolvió', async () => {
+    await buscarDatosFaltantes(obraId, { db, storage });
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('respondido');
+    // La marca que deja reabrirla si el dato se cae: `resuelto_por` seteado
+    // significa que decidió una persona, y eso no se revisa.
+    expect(consulta?.resueltoPor).toBeNull();
+    expect(consulta?.respuestaJson).toMatchObject({
+      auto: 'resuelto por recomputo',
+      tipo: 'valor',
+      valores: { anchoM: 0.9, altoM: 2.05 },
+      origen: 'busqueda_dirigida',
+      confianza: 0.85,
+    });
+    // Aplicada no es lo mismo que propuesta: no queda nada esperando un click.
+    expect(consulta?.valorPropuestoJson).toBeNull();
+  });
+
+  it('el ítem se computa y sale marcado como deducido, no como si estuviera escrito', async () => {
+    expect(await itemsDeLaObra()).toEqual([]);
+
+    await buscarDatosFaltantes(obraId, { db, storage });
+
+    const items = await itemsDeLaObra();
+    const fp01Items = items.filter((item) => item.claveItem.includes('FP01'));
+    expect(fp01Items.length).toBeGreaterThan(0);
+    // El origen es la marca que ve el arquitecto en la planilla: un ítem que el
+    // sistema completó no puede verse igual que uno que la lámina acota.
+    expect(fp01Items.every((item) => item.origen === 'deducido')).toBe(true);
+  });
+
+  it('audita la deducción aplicada y el cierre de la consulta', async () => {
+    await buscarDatosFaltantes(obraId, { db, storage });
+    const entidad = await fp01();
+
+    const filas = await todaLaAuditoria();
+    expect(filas.filter((f) => f.accion === ACCION_APLICADA)).toEqual([
+      { accion: ACCION_APLICADA, targetRef: `hallazgos:${CLAVE}` },
+    ]);
+    expect(
+      filas
+        .filter((f) => f.accion === 'deduccion_aplicada')
+        .map((f) => f.targetRef)
+        .sort(),
+    ).toEqual([`deducciones:${entidad.id}.altoM`, `deducciones:${entidad.id}.anchoM`]);
+    // Ya no se toca la entidad, así que no hay nada que auditar sobre ella.
+    expect(filas.filter((f) => f.accion === 'entidad_actualizada')).toEqual([]);
+    // Aplicar no es proponer: no hay fila de propuesta.
+    expect(filas.filter((f) => f.accion === 'hallazgo_valor_propuesto')).toEqual([]);
+  });
+
+  it('por debajo del umbral sigue proponiendo y la consulta sigue abierta', async () => {
+    const resultado = await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: providerCon(0.4),
+    });
+
+    expect(resultado.aplicados).toBe(0);
+    expect(resultado.propuestos).toBe(1);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.valorPropuestoJson).toMatchObject({
+      valores: { anchoM: 0.9, altoM: 2.05 },
+      confianza: 0.4,
+      origen: 'busqueda_dirigida',
+    });
+
+    expect(await deduccionesDeLaObra()).toEqual([]);
+    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
+  });
+
+  it('justo en el umbral aplica', async () => {
+    const resultado = await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: providerCon(UMBRAL_CONFIANZA),
+    });
+
+    expect(resultado.aplicados).toBe(1);
+    const filas = await deduccionesDeLaObra();
+    expect(filas.map((fila) => fila.confianza)).toEqual([UMBRAL_CONFIANZA, UMBRAL_CONFIANZA]);
+    expect(filas.map((fila) => fila.valorJson)).toEqual([{ altoM: 2.05 }, { anchoM: 0.9 }]);
+  });
+
+  it('una consulta de dos campos con UNO encontrado no se cierra: se propone entera o nada', async () => {
+    // Cerrarla con la mitad de los campos pierde el dato para siempre: un
+    // hallazgo cerrado no se reabre salvo que lo haya cerrado el recompute, y
+    // el alto no se volvería a pedir nunca.
+    const resultado = await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: providerCon(0.9, ['anchoM']),
+    });
+
+    expect(resultado.aplicados).toBe(0);
+    expect(resultado.propuestos).toBe(1);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.valorPropuestoJson).toMatchObject({ valores: { anchoM: 0.9 } });
+    expect(await deduccionesDeLaObra()).toEqual([]);
+  });
+
+  it('un campo fuera de CAMPOS_DEDUCIBLES no se aplica nunca (RF-506)', async () => {
+    // P4 no se negocia: el umbral cambió, la whitelist no.
+    const consulta = await hallazgoPorClave(CLAVE);
+    const entidad = await fp01();
+    await db
+      .update(hallazgos)
+      .set({ targetRef: { entidadId: entidad.id, campos: ['material'] } })
+      .where(eq(hallazgos.id, consulta!.id));
+
+    const resultado = await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: {
+        nombre: 'busqueda-test',
+
+        async buscarDatos(_lamina, objetivos) {
+          return objetivos.flatMap((objetivo) =>
+            objetivo.campos.map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: 'chapa',
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza: 0.95,
+            })),
+          );
+        },
+      },
+    });
+
+    expect(resultado.aplicados).toBe(0);
+    expect(resultado.propuestos).toBe(1);
+    expect((await hallazgoPorClave(CLAVE))?.estado).toBe('abierto');
+    expect(await deduccionesDeLaObra()).toEqual([]);
+  });
+
+  it('aplicar dos veces la misma búsqueda no deja diffs fantasma ni auditoría duplicada', async () => {
+    await buscarDatosFaltantes(obraId, { db, storage });
+    const entidad = await fp01();
+    const consulta = await hallazgoPorClave(CLAVE);
+    const filas = await deduccionesDeLaObra();
+    const antes = await todaLaAuditoria();
+
+    const segunda = await buscarDatosFaltantes(obraId, { db, storage });
+
+    expect(segunda).toEqual({
+      objetivos: 0,
+      laminasConsultadas: 0,
+      propuestos: 0,
+      aplicados: 0,
+      sinResultado: 0,
+    });
+    expect(await fp01()).toEqual(entidad);
+    expect(await hallazgoPorClave(CLAVE)).toEqual(consulta);
+    expect(await deduccionesDeLaObra()).toEqual(filas);
+    expect((await todaLaAuditoria()).length).toBe(antes.length);
+  });
+
+  it('rechazarla la saca del cómputo y reabre la consulta', async () => {
+    // Es la propiedad que se había perdido: lo que aplica el sistema tiene que
+    // poder deshacerse desde la solapa «Para revisar», y el hueco tiene que
+    // volver a la bandeja.
+    await buscarDatosFaltantes(obraId, { db, storage });
+    expect((await itemsDeLaObra()).some((item) => item.claveItem.includes('FP01'))).toBe(true);
+
+    for (const fila of await deduccionesDeLaObra()) {
+      const salida = await rechazarDeduccion({ obraId, deduccionId: fila.id }, actor());
+      expect(salida).toEqual({ ok: true });
+    }
+
+    expect((await deduccionesDeLaObra()).map((fila) => fila.estado)).toEqual([
+      'rechazada',
+      'rechazada',
+    ]);
+    expect((await itemsDeLaObra()).some((item) => item.claveItem.includes('FP01'))).toBe(false);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.respuestaJson).toBeNull();
+  });
+
+  it('lo que el arquitecto rechazó no se vuelve a aplicar: la corrida siguiente propone', async () => {
+    // Sin este chequeo el rechazo no duraba ni hasta el documento siguiente: la
+    // consulta se reabre al rechazar, y la búsqueda la volvía a cerrar sola.
+    await buscarDatosFaltantes(obraId, { db, storage });
+    for (const fila of await deduccionesDeLaObra()) {
+      await rechazarDeduccion({ obraId, deduccionId: fila.id }, actor());
+    }
+
+    const resultado = await buscarDatosFaltantes(obraId, { db, storage });
+
+    expect(resultado.aplicados).toBe(0);
+    expect(resultado.propuestos).toBe(1);
+    expect((await deduccionesDeLaObra()).map((fila) => fila.estado)).toEqual([
+      'rechazada',
+      'rechazada',
+    ]);
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.valorPropuestoJson).toMatchObject({ valores: { anchoM: 0.9, altoM: 2.05 } });
+  });
+
+  it('si el dato se cae, el recompute reabre la consulta que cerró la búsqueda', async () => {
+    // Es para lo que sirve `resuelto_por = null`: lo que cerró el sistema se
+    // revisa; lo que cerró una persona, no.
+    await buscarDatosFaltantes(obraId, { db, storage });
+    expect((await hallazgoPorClave(CLAVE))?.estado).toBe('respondido');
+
+    await db.delete(deducciones).where(eq(deducciones.obraId, obraId));
+    await recomputarObra(obraId, { db });
+
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.respuestaJson).toBeNull();
+  });
+
+  it('no aplica nada si el arquitecto contestó mientras la corrida estaba en vuelo', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    const resultado = await buscarDatosFaltantes(obraId, {
+      db,
+      storage,
+      provider: {
+        nombre: 'busqueda-test',
+
+        async buscarDatos(_lamina, objetivos) {
+          await db
+            .update(hallazgos)
+            .set({ estado: 'respondido', respuestaJson: { anchoM: 1.2 }, resueltoPor: usuarioId })
+            .where(eq(hallazgos.id, consulta!.id));
+
+          return objetivos.flatMap((objetivo) =>
+            objetivo.campos.map((campo) => ({
+              clave: objetivo.clave,
+              campo,
+              valor: campo === 'anchoM' ? 0.9 : 2.05,
+              bbox: [0.1, 0.3, 0.3, 0.04] as [number, number, number, number],
+              confianza: 0.85,
+            })),
+          );
+        },
+      },
+    });
+
+    expect(resultado.aplicados).toBe(0);
+    const despues = await hallazgoPorClave(CLAVE);
+    expect(despues?.resueltoPor).toBe(usuarioId);
+    expect(await deduccionesDeLaObra()).toEqual([]);
+    expect((await fp01()).atributosJson).toEqual({ tag: 'FP01', tipologia: 'puerta' });
+  });
+
+  it('una corrida que se cae después de cerrar una consulta igual recomputa', async () => {
+    // Sin esto, la consulta queda «resuelta» con números concretos y la planilla
+    // no los tiene: el recompute del final solo corría si el loop entero
+    // terminaba. Corre por `cerradas`, no por `aplicados`, justamente para que
+    // una corrida a medio escribir también se repare.
+    let yaFallo = false;
+    const dbQueFalla = new Proxy(db as object, {
+      get(target, prop) {
+        if (prop === 'insert') {
+          return (tabla: unknown) => {
+            if (tabla === deducciones && !yaFallo) {
+              yaFallo = true;
+              throw new Error('se cayó la base escribiendo la deducción');
+            }
+            return db.insert(tabla as never);
+          };
+        }
+        const valor = Reflect.get(target, prop, target);
+        return typeof valor === 'function' ? valor.bind(target) : valor;
+      },
+    }) as Db;
+
+    await expect(buscarDatosFaltantes(obraId, { db: dbQueFalla, storage })).rejects.toThrow(
+      'se cayó la base escribiendo la deducción',
+    );
+
+    // El recompute corrió igual: sin dato que la sostenga, la consulta que la
+    // corrida había cerrado vuelve a la bandeja en vez de quedar resuelta y vacía.
+    expect(await deduccionesDeLaObra()).toEqual([]);
+    const consulta = await hallazgoPorClave(CLAVE);
+    expect(consulta?.estado).toBe('abierto');
+    expect(consulta?.respuestaJson).toBeNull();
+
+    // Y queda escrito qué pasó, en la fila de la corrida.
+    const corrida = await db
+      .select({ diff: auditoria.diffJson })
+      .from(auditoria)
+      .where(and(eq(auditoria.obraId, obraId), eq(auditoria.accion, ACCION_BUSQUEDA)))
+      .then((filas) => filas.at(-1));
+    expect(corrida?.diff).toMatchObject({ fallo: 'se cayó la base escribiendo la deducción' });
   });
 });

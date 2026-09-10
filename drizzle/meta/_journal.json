@@ -50,6 +50,13 @@
       "when": 1787965398271,
       "tag": "0006_ancient_stature",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1789012798633,
+      "tag": "0007_sudden_serpent_society",
+      "breakpoints": true
     }
   ]
 }

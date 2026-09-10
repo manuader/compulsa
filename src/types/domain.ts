@@ -323,7 +323,8 @@ export type ReglaDeduccion =
   | 'idem_tipologia'
   | 'cierre_cotas'
   | 'cruce'
-  | 'medicion_grafica';
+  | 'medicion_grafica'
+  | 'busqueda_dirigida';
 export type RolUsuario = 'titular' | 'colaborador' | 'lectura'; // ya existe como enum de DB; exportar acá
 
 export interface CondicionesRfq {
@@ -460,10 +461,14 @@ export const REGLAS_DEDUCCION = [
   'continuidad',
   'idem_tipologia',
   'cierre_cotas',
-  // Las dos que no son reglas documentales del §11: la primera la propone el
-  // provider de cruce, la segunda la medición gráfica sobre el dibujo.
+  // Las tres que no son reglas documentales del §11: la primera la propone el
+  // provider de cruce, la segunda la medición gráfica sobre el dibujo y la
+  // tercera la búsqueda dirigida, que relee una lámina con la consulta en la
+  // mano (§3.1). Van al final por lo mismo que todo lo demás: el orden de esta
+  // lista es el orden de valores del `pgEnum`.
   'cruce',
   'medicion_grafica',
+  'busqueda_dirigida',
 ] as const satisfies readonly ReglaDeduccion[];
 export const PALANCAS = ['volumen', 'plazo_pago', 'fecha', 'adjudicacion_inmediata'] as const satisfies readonly Mandato['palancas'][number][];
 

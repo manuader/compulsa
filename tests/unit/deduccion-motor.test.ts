@@ -66,18 +66,28 @@ describe('motor de deducción · parámetros pinneados', () => {
     ]);
   });
 
-  it("las dos reglas que `deducir()` NO corre son exactamente 'cruce' y 'medicion_grafica'", () => {
+  it('las reglas que `deducir()` NO corre son exactamente las tres que escribe el pipeline', () => {
     // `REGLAS_DEDUCCION` es más larga que `PRIORIDAD_REGLAS` desde el expediente
-    // como conjunto, y a propósito: `cruce` la propone el provider de cruce y
-    // `medicion_grafica` la medición sobre el dibujo, cada una con su propia
-    // confianza. Ninguna de las dos es una regla documental del §11, así que
-    // ninguna tiene factor ni implementación acá — pero las dos son reglas
-    // válidas de la columna `deducciones.regla`. Este test es el que impide que
-    // una tercera se cuele en el enum sin que nadie decida quién la corre.
+    // como conjunto, y a propósito. Ninguna de estas tres es una regla
+    // documental del §11 —no combinan entidades ni pagan un factor por
+    // hacerlo—, así que ninguna tiene factor ni implementación acá, pero las
+    // tres son valores válidos de la columna `deducciones.regla`. Quién escribe
+    // cada una:
+    //
+    //  - `cruce`: el provider de cruce (`pipeline/cruce.ts`), con la confianza
+    //    que devuelve el modelo sobre el expediente entero;
+    //  - `medicion_grafica`: medir el dibujo a escala (`computo/medicion.ts`),
+    //    con confianza fija 0,5 y dejando el ítem `inferido`;
+    //  - `busqueda_dirigida`: releer una lámina con la consulta en la mano
+    //    (`pipeline/busqueda.ts`), con la confianza de esa lectura.
+    //
+    // Este test es el que impide que una cuarta se cuele en el enum sin que
+    // nadie decida quién la corre.
     const documentales = new Set<string>(PRIORIDAD_REGLAS);
     expect(REGLAS_DEDUCCION.filter((regla) => !documentales.has(regla))).toEqual([
       'cruce',
       'medicion_grafica',
+      'busqueda_dirigida',
     ]);
   });
 
