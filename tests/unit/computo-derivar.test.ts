@@ -58,3 +58,10 @@ describe('derivarMedidas: las cotas que el plano escribe, multiplicadas', () => 
     expect(derivarMedidas(boca)).toEqual([]);
   });
 });
+
+describe('derivarMedidas: los bordes que no son cotas', () => {
+  it('un operando NaN o infinito no es una cota: no deriva', () => {
+    expect(derivarMedidas(ambiente({ anchoM: Number.NaN, largoM: 4.1 }))).toEqual([]);
+    expect(derivarMedidas(ambiente({ anchoM: Number.POSITIVE_INFINITY, largoM: 4.1 }))).toEqual([]);
+  });
+});

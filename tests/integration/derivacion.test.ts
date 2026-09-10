@@ -29,7 +29,9 @@ import {
   usuarios,
   type ComputoItem,
 } from '@/db/schema';
-import { recomputarObra } from '@/lib/pipeline/recomputar';
+import type { CamposDeducidos, EntidadPersistida } from '@/lib/computo/engine';
+import { aplicarDerivaciones, recomputarObra } from '@/lib/pipeline/recomputar';
+import type { Origen } from '@/types/domain';
 
 import { createTestDb } from '../helpers/test-db';
 
@@ -213,5 +215,30 @@ describe('recompute · la aritmética del plano', () => {
     expect(fila.atributosJson.largoM).toBe(LARGO_M);
     expect(SUPERFICIE_M2 * 2).toBeCloseTo(26.24, 2);
     expect(PERIMETRO_M).toBe(14.6);
+  });
+});
+
+describe('aplicarDerivaciones: la derivación no le lava el origen a sus operandos', () => {
+  const muro = (atributos: Record<string, number | string | boolean | null>): EntidadPersistida => ({
+    id: 'm1', laminaId: 'l1', tipo: 'muro', nombre: 'M1',
+    bbox: [0, 0, 1, 1], confianza: 0.9, estadoReforma: 'nueva', atributos,
+  });
+
+  it('un largo MEDIDO da una superficie inferida, no deducida', () => {
+    // El caso que importa: `largoM` salió de medir el dibujo (`medicion_grafica`
+    // ⇒ `inferido`, la evidencia más débil que el sistema produce). La
+    // superficie que se calcula con él no puede salir con mejor cara de la que
+    // se ganó: si dijera `deducido`, el arquitecto leería «lo saqué de otra
+    // lámina» sobre un número que salió de un rectángulo.
+    const campos: CamposDeducidos = new Map([
+      ['m1', new Map<string, Origen>([['largoM', 'inferido']])],
+    ]);
+    const { campos: salida } = aplicarDerivaciones([muro({ largoM: 6, alturaM: 2.6 })], campos);
+    expect(salida.get('m1')?.get('superficieM2')).toBe('inferido');
+  });
+
+  it('con los dos operandos escritos, la superficie es deducida', () => {
+    const { campos: salida } = aplicarDerivaciones([muro({ largoM: 6, alturaM: 2.6 })], new Map());
+    expect(salida.get('m1')?.get('superficieM2')).toBe('deducido');
   });
 });
