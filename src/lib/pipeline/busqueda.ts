@@ -789,6 +789,16 @@ async function entidadDeLaObra(
   return fila;
 }
 
+/** Lo que hace falta para escribir la deducción, ya verificado. */
+export interface Aplicable {
+  /** `campo → valor`, en el orden en que la consulta los pide. */
+  valores: Record<string, number>;
+  /** La de la lectura, ya verificada contra el umbral. */
+  confianza: number;
+  /** La lámina + bbox donde se leyó (P1). Siempre al menos una. */
+  fuentes: Fuente[];
+}
+
 /**
  * Los valores de una propuesta que se pueden **aplicar** como deducción, o
  * `null` si esta consulta se contesta proponiendo.
@@ -815,16 +825,11 @@ async function entidadDeLaObra(
  *  - **no pisa lo que ya está cargado.** Misma regla 3 que `validarDeduccion`:
  *    si alguien escribió otro número mientras la corrida volaba, decide una
  *    persona, no el modelo.
+ *
+ * Falta una séptima condición que **no** está acá porque necesita la base: que
+ * ninguno de los campos tenga ya una deducción que decidió una persona
+ * (`esDecidida`). Vive en el llamador, junto a la lectura de `deducciones`.
  */
-export interface Aplicable {
-  /** `campo → valor`, en el orden en que la consulta los pide. */
-  valores: Record<string, number>;
-  /** La de la lectura, ya verificada contra el umbral. */
-  confianza: number;
-  /** La lámina + bbox donde se leyó (P1). Siempre al menos una. */
-  fuentes: Fuente[];
-}
-
 export function valoresAplicables(
   propuesta: ValorPropuesto,
   campos: readonly string[],
