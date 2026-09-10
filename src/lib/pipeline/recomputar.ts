@@ -114,6 +114,7 @@ import type {
   HallazgoDetectado,
   ItemComputo,
   Origen,
+  OrigenPropuesto,
   PrecioEstimado,
   ValorPropuesto,
 } from '@/types/domain';
@@ -362,21 +363,27 @@ async function sincronizarItems(
  * Qué propuesta queda en la fila tras un recompute.
  *
  * El motor gobierna las propuestas que él mismo produce (`lectura_baja_confianza`
- * y `rotulo`): si deja de emitirlas, se van. Las de `busqueda_dirigida` las
- * escribe otro proceso **por fuera del motor** (`src/lib/pipeline/busqueda.ts`),
- * así que el motor no puede borrarlas por omisión: sin esta regla, el primer
- * recompute después de una búsqueda tiraba todo lo que la búsqueda encontró y el
- * usuario pagaba los créditos dos veces.
+ * y `rotulo`): si deja de emitirlas, se van. Las otras dos las escriben procesos
+ * **por fuera del motor** —la búsqueda dirigida (`src/lib/pipeline/busqueda.ts`)
+ * y el conteo dirigido (`src/lib/pipeline/conteo.ts`)—, así que el motor no
+ * puede borrarlas por omisión: sin esta regla, el primer recompute después de
+ * una de esas pasadas tiraba todo lo que encontró y el usuario pagaba los
+ * créditos dos veces.
  *
  * Cuando el detectado **sí** trae propuesta, esa manda: es información más
  * fresca sobre el mismo campo.
  */
+const ORIGENES_FUERA_DEL_MOTOR: ReadonlySet<OrigenPropuesto> = new Set([
+  'busqueda_dirigida',
+  'conteo_dirigido',
+]);
+
 function propuestaMergeada(
   previa: ValorPropuesto | null | undefined,
   h: HallazgoDetectado,
 ): ValorPropuesto | null {
   if (h.valorPropuesto !== undefined) return h.valorPropuesto;
-  if (previa && previa.origen === 'busqueda_dirigida') return previa;
+  if (previa && ORIGENES_FUERA_DEL_MOTOR.has(previa.origen)) return previa;
   return null;
 }
 

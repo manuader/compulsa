@@ -1,0 +1,13 @@
+{
+  "rotulo": {
+    "titulo": "PLANTA PB",
+    "codigo": "A-01",
+    "disciplina": "arquitectura",
+    "tipoLamina": "planta",
+    "escala": "1:100",
+    "escalaConfiable": true,
+    "revision": "0",
+    "confianza": 0.9
+  },
+  "entidades": []
+}

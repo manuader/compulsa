@@ -1,0 +1,14 @@
+[
+  {
+    "tag": "CA01",
+    "cantidad": 2,
+    "bbox": [
+      0.15,
+      0.35,
+      0.5,
+      0.4
+    ],
+    "donde": "sobre el frente, locales 01 y 03",
+    "confianza": 0.8
+  }
+]

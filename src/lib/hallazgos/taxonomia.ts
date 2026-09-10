@@ -276,6 +276,8 @@ const FAMILIA_DATO_OBRA: Record<string, string> = {
   altura_local: 'Altura de local',
   altura_revestimiento: 'Altura de revestimiento',
   nivel: 'Nivel',
+  // Cuántas hay de un tag de carpintería, contadas en las plantas (§3.4).
+  cantidad_abertura: 'Cantidad de carpinterías',
 };
 
 /**
