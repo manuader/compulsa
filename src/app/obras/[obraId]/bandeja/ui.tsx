@@ -327,6 +327,10 @@ function leyendaDeOrigen(propuesta: PropuestaVista): string {
         : `leído del plano con ${porcentaje} de confianza`;
     case 'rotulo':
       return 'leído del rótulo';
+    case 'conteo_dirigido': {
+      const donde = propuesta.fuente ? ` en ${propuesta.fuente.etiqueta}` : ' en las plantas';
+      return `contadas${donde}${porcentaje ? ` · ${porcentaje}` : ''}`;
+    }
   }
 }
 

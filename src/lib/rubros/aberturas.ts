@@ -20,10 +20,14 @@
  *  1. la cantidad de un tag son sus instancias en láminas `planta`;
  *  2. si ninguna instancia está en una planta, las que estén en cualquier lámina
  *     que **no** sea `planilla` (un corte, una vista, un detalle);
- *  3. si el tag **solo** vive en planillas, se computa **una** y se avisa: una
- *     planilla no dice cuántas hay, y suponerlo es exactamente lo que P4
- *     prohíbe. El ítem sale con `origen: 'supuesto'` y un hallazgo no
- *     bloqueante.
+ *  3. si el tag **solo** vive en planillas y la obra declara **cuántas hay**
+ *     (`cantidad_abertura.<TAG>`, el dato que escribe la pasada de conteo
+ *     dirigido del §3.4 mirando las plantas), esa es la cantidad, con el origen
+ *     y las fuentes del dato: el ítem sale `deducido` citando la planta donde se
+ *     contaron;
+ *  4. si tampoco hay dato, se computa **una** y se avisa: una planilla no dice
+ *     cuántas hay, y suponerlo es exactamente lo que P4 prohíbe. El ítem sale
+ *     con `origen: 'supuesto'` y un hallazgo no bloqueante.
  *
  * En los tres casos las **fuentes** del ítem son las de todas las entidades del
  * grupo: la planilla no suma cantidad, pero sí es documentación del ítem y tiene
@@ -52,11 +56,41 @@ import {
   hallazgoSupuesto,
   leerMedida,
   leerTexto,
+  respaldoDeDatoObra,
 } from '@/lib/hallazgos/taxonomia';
 import type { PlantillaRubro, ResultadoComputo } from '@/lib/rubros/index';
-import type { HallazgoDetectado, ItemComputo, TipoLamina, TipoObra } from '@/types/domain';
+import { conFuentesDeDato, conOrigenes, type DatosObra } from '@/lib/rubros/respaldo';
+import type {
+  DatoObraResuelto,
+  HallazgoDetectado,
+  ItemComputo,
+  Origen,
+  TipoLamina,
+  TipoObra,
+} from '@/types/domain';
 
 const RUBRO = 'aberturas';
+
+/** Prefijo de la consulta que abre una cantidad supuesta: el lector es el conteo. */
+export const PREFIJO_CANTIDAD_PLANILLA = `${RUBRO}.cantidad_planilla.`;
+
+/**
+ * El dato de obra que dice **cuántas hay** de un tag: `cantidad_abertura.CA01`.
+ *
+ * Es un hecho de la obra y no un atributo de una entidad, y por eso vive en
+ * `datos_obra` (§5.2): «hay dos CA01» no lo dice la fila de la planilla ni
+ * ninguna de las instancias sueltas — lo dice el expediente mirado entero. Lo
+ * escribe la pasada de conteo dirigido (`src/lib/pipeline/conteo.ts`) contando
+ * las plantas, y se lo puede sacar con un click desde la solapa «Para revisar»,
+ * como cualquier dato que escribió el sistema.
+ *
+ * La clave usa el tag **normalizado** (`normalizarTag`), que es la misma clave
+ * con la que este rubro agrupa: la planta rotula `CA 01` y la planilla lista
+ * `ca01`, y las dos tienen que caer en el mismo dato.
+ */
+export function claveCantidadDeObra(tag: string): string {
+  return `cantidad_abertura.${normalizarTag(tag)}`;
+}
 
 /** Las medidas del vano, en el orden en que se piden al responder el hallazgo. */
 const MEDIDAS = [
@@ -106,22 +140,48 @@ interface Conteo {
   cantidad: number;
   /** `true` si el tag solo aparece en planillas: la cantidad es un supuesto. */
   supuesto: boolean;
+  /** Seteado ⇒ el número lo puso un dato de obra y el ítem hereda su origen. */
+  dato?: DatoObraResuelto;
+}
+
+/**
+ * Cuántas declara el dato de obra, o `null` si no hay dato o no es una cantidad.
+ *
+ * Media ventana no existe: un dato que no sea un entero positivo no respalda una
+ * cantidad y se ignora en silencio —la carpintería vuelve a computarse como
+ * supuesta, con su aviso—, que es preferible a emitir `2,5 u` en la planilla.
+ */
+function cantidadDeclarada(dato: DatoObraResuelto | null): number | null {
+  if (dato === null) return null;
+  const valor =
+    typeof dato.valor === 'number' ? dato.valor : Number(String(dato.valor).replace(',', '.'));
+  return Number.isInteger(valor) && valor > 0 ? valor : null;
 }
 
 /**
  * Aplica la regla de arriba a un grupo de entidades del mismo tag. `tipoDe`
  * devuelve `null` cuando no se sabe de qué lámina salió la entidad, y entonces
  * la entidad cuenta (no es una planilla que se pueda descartar a ciegas).
+ *
+ * El dato de obra entra **solo en la rama del supuesto**: contar las instancias
+ * dibujadas es evidencia más fuerte que un número escrito por el conteo
+ * dirigido, y si la planta las dibuja el dato sobra.
  */
 function contarInstancias(
   grupo: readonly EntidadPersistida[],
   tipoDe: (entidad: EntidadPersistida) => TipoLamina | null,
+  dato: DatoObraResuelto | null,
 ): Conteo {
   const enPlanta = grupo.filter((entidad) => tipoDe(entidad) === 'planta');
   if (enPlanta.length > 0) return { cantidad: enPlanta.length, supuesto: false };
 
   const fueraDePlanilla = grupo.filter((entidad) => tipoDe(entidad) !== 'planilla');
   if (fueraDePlanilla.length > 0) return { cantidad: fueraDePlanilla.length, supuesto: false };
+
+  const declarada = cantidadDeclarada(dato);
+  if (declarada !== null && dato !== null) {
+    return { cantidad: declarada, supuesto: false, dato };
+  }
 
   return { cantidad: 1, supuesto: true };
 }
@@ -135,12 +195,15 @@ export const plantillaAberturas = {
     entidades: readonly EntidadPersistida[],
     _tipoObra: TipoObra,
     laminas: readonly LaminaDeComputo[] = [],
+    datosObra: DatosObra = undefined,
   ): ResultadoComputo {
     const items: ItemComputo[] = [];
     const hallazgos: HallazgoDetectado[] = [];
     const nuevas = new Map<string, EntidadPersistida[]>();
     const sinMedidas = new Set<string>();
     const avisados = new Set<string>();
+    /** `entidadId → campo → origen`, solo para las cantidades que puso un dato. */
+    const origenes = new Map<string, Map<string, Origen>>();
 
     const tipoPorLamina = new Map(laminas.map((lamina) => [lamina.id, lamina.tipo]));
     const tipoDe = (entidad: EntidadPersistida): TipoLamina | null =>
@@ -204,25 +267,42 @@ export const plantillaAberturas = {
 
     for (const [clave, grupo] of nuevas) {
       const tag = tagDe(grupo[0]!);
-      const conteo = contarInstancias(grupo, tipoDe);
-      if (conteo.supuesto) avisarCantidadSupuesta(clave, tag, grupo);
-      items.push(
-        armarItem({
-          rubro: RUBRO,
-          claveItem: `${RUBRO}.${tag}`,
-          descripcion: descripcionDe(grupo[0]!, tag),
-          unidad: 'u',
-          cantNeta: conteo.cantidad,
-          desperdicioPct: 0,
-          compra: { tipo: 'medida' },
-          // Todas las entidades del grupo: la planilla no suma cantidad, pero es
-          // documentación del ítem y su fuente tiene que quedar citada (P1).
-          entidades: grupo,
-          ...(conteo.supuesto ? { origen: 'supuesto' as const } : {}),
-        }),
+      const conteo = contarInstancias(
+        grupo,
+        tipoDe,
+        respaldoDeDatoObra(datosObra, claveCantidadDeObra(clave)),
       );
+      if (conteo.supuesto) avisarCantidadSupuesta(clave, tag, grupo);
+
+      // El campo que el dato resolvió queda anotado con **su** origen: el engine
+      // le pone al ítem el peor origen de los campos que usó, así que una
+      // cantidad contada en la planta deja el ítem `deducido` y no `explicito`.
+      if (conteo.dato !== undefined) {
+        for (const entidad of grupo) {
+          const porCampo = origenes.get(entidad.id) ?? new Map<string, Origen>();
+          porCampo.set('cantidad', conteo.dato.origen);
+          origenes.set(entidad.id, porCampo);
+        }
+      }
+
+      const item = armarItem({
+        rubro: RUBRO,
+        claveItem: `${RUBRO}.${tag}`,
+        descripcion: descripcionDe(grupo[0]!, tag),
+        unidad: 'u',
+        cantNeta: conteo.cantidad,
+        desperdicioPct: 0,
+        compra: { tipo: 'medida' },
+        // Todas las entidades del grupo: la planilla no suma cantidad, pero es
+        // documentación del ítem y su fuente tiene que quedar citada (P1).
+        entidades: grupo,
+        ...(conteo.supuesto ? { origen: 'supuesto' as const } : {}),
+      });
+      // P1: la planta donde se contaron sostiene el número y tiene que estar
+      // citada, igual que la lámina que declara una altura de local.
+      items.push(conteo.dato === undefined ? item : conFuentesDeDato(item, conteo.dato.fuentes));
     }
 
-    return { items, hallazgos };
+    return { items, hallazgos, ...conOrigenes(origenes.size === 0 ? undefined : origenes) };
   },
 } satisfies PlantillaRubro;

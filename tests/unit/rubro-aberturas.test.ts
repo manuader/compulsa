@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { computarObra, type EntidadPersistida } from '@/lib/computo/engine';
 import { plantillaAberturas } from '@/lib/rubros/aberturas';
+import type { DatoObraResuelto } from '@/types/domain';
 
 function abertura(over: Partial<EntidadPersistida> & { id: string }): EntidadPersistida {
   return {
@@ -193,6 +194,72 @@ describe('plantilla aberturas: cuántas hay según el tipo de lámina', () => {
     expect(hallazgos[0]!.tipo).toBe('supuesto');
     expect(hallazgos[0]!.bloqueante).toBe(false);
     expect(hallazgos[0]!.descripcion).toContain('computé una sola');
+  });
+
+  it('con el dato de obra, la cantidad sale de la planta y el ítem no es supuesto', () => {
+    const contadas: DatoObraResuelto = {
+      clave: 'cantidad_abertura.V2',
+      valor: 3,
+      unidad: 'u',
+      origen: 'deducido',
+      fuentes: [{ laminaId: 'planta', bbox: [0.15, 0.35, 0.5, 0.4], detalle: '3 contadas' }],
+      confianza: 0.8,
+    };
+    const { items, hallazgos, origenPorEntidad } = plantillaAberturas.computar(
+      [enPlanilla],
+      'nueva',
+      LAMINAS,
+      new Map([[contadas.clave, contadas]]),
+    );
+
+    expect(items[0]!.cantNeta).toBe(3);
+    expect(items[0]!.origen).toBe('explicito'); // el engine lo degrada con el mapa
+    // P1: la planta donde se contaron queda citada además de la fila de la planilla.
+    expect(items[0]!.fuentes.map((f) => f.laminaId)).toEqual(['planilla', 'planta']);
+    expect(origenPorEntidad?.get('q1')?.get('cantidad')).toBe('deducido');
+    // Ya no es un supuesto: la consulta que el arquitecto tipeaba a mano no se abre.
+    expect(hallazgos).toEqual([]);
+  });
+
+  it('un dato de obra que no es un entero positivo no respalda una cantidad', () => {
+    const rota: DatoObraResuelto = {
+      clave: 'cantidad_abertura.V2',
+      valor: 2.5,
+      unidad: 'u',
+      origen: 'deducido',
+      fuentes: [{ laminaId: 'planta', bbox: [0.15, 0.35, 0.5, 0.4] }],
+      confianza: 0.8,
+    };
+    const { items, hallazgos } = plantillaAberturas.computar(
+      [enPlanilla],
+      'nueva',
+      LAMINAS,
+      new Map([[rota.clave, rota]]),
+    );
+
+    expect(items[0]!.cantNeta).toBe(1);
+    expect(items[0]!.origen).toBe('supuesto');
+    expect(hallazgos).toHaveLength(1);
+  });
+
+  it('lo dibujado en la planta le gana al dato de obra: contar instancias es más fuerte', () => {
+    const contadas: DatoObraResuelto = {
+      clave: 'cantidad_abertura.V2',
+      valor: 7,
+      unidad: 'u',
+      origen: 'deducido',
+      fuentes: [{ laminaId: 'planta', bbox: [0.15, 0.35, 0.5, 0.4] }],
+      confianza: 0.8,
+    };
+    const { items } = plantillaAberturas.computar(
+      [enPlanta, enPlanilla],
+      'nueva',
+      LAMINAS,
+      new Map([[contadas.clave, contadas]]),
+    );
+
+    expect(items[0]!.cantNeta).toBe(1);
+    expect(items[0]!.origen).toBe('explicito');
   });
 
   it('dos filas de la misma planilla siguen siendo una sola carpintería', () => {

@@ -134,7 +134,12 @@ export interface ItemComputo {
   claveItem: string;                // estable para diff/golden, ej. "seco.placas", "aberturas.V2"
 }
 /** De dónde salió una propuesta. Ver `ValorPropuesto`. */
-export type OrigenPropuesto = 'lectura_baja_confianza' | 'rotulo' | 'busqueda_dirigida';
+export type OrigenPropuesto =
+  | 'lectura_baja_confianza'
+  | 'rotulo'
+  | 'busqueda_dirigida'
+  /** La pasada de conteo dirigido (§3.4): cuántas se contaron en las plantas. */
+  | 'conteo_dirigido';
 
 /**
  * Lo que el sistema **propone** para cerrar un hallazgo, sin escribirlo.
@@ -445,6 +450,8 @@ export const ORIGENES_PROPUESTOS = [
   'lectura_baja_confianza',
   'rotulo',
   'busqueda_dirigida',
+  // Al final, como todo lo que se agrega (ver el comentario de `UNIDADES`).
+  'conteo_dirigido',
 ] as const satisfies readonly OrigenPropuesto[];
 
 // F1–F4
