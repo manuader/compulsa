@@ -82,7 +82,11 @@ import {
   comoEntidadPersistida,
   ObraInexistenteError,
 } from '@/lib/pipeline/recomputar';
-import { claveCantidadDeObra, PREFIJO_CANTIDAD_PLANILLA } from '@/lib/rubros/aberturas';
+import {
+  CAMPO_CANTIDAD,
+  claveCantidadDeObra,
+  PREFIJO_CANTIDAD_PLANILLA,
+} from '@/lib/rubros/aberturas';
 import { getStorage, type StorageAdapter } from '@/lib/storage/index';
 import {
   zValorPropuesto,
@@ -103,9 +107,6 @@ import {
  * pagar antes que afirmar «no está dibujada» sobre plantas que nadie abrió.
  */
 export const MAX_LAMINAS_POR_CONTEO = 8;
-
-/** El campo que la marca de «pregunté y no aparece» dice haber buscado. */
-export const CAMPO_CANTIDAD = 'cantidad';
 
 /** Acción de auditoría de la corrida completa. */
 export const ACCION_CONTEO = 'conteo_dirigido';

@@ -1,0 +1,37 @@
+[
+  {
+    "claveItem": "pintura.latex_paredes",
+    "cantCompra": 14,
+    "derivacion": "Ningún ambiente declara su perímetro: sale de las dos cotas escritas. Estar 2 × (3,20 + 4,10) = 14,60 m y Cocina 2 × (2,50 + 3,00) = 11,00 m. Paredes = perímetro × altura − vanos: 14,60 × 2,60 − 2 = 35,96 m² y 11,00 × 2,60 − 1 = 27,60 m² ⇒ 63,56 m². 2 manos a 10 m²/L = 12,71 L netos; +5 % = 13,35 L; latas 1×10 + 4×1 = 14 L."
+  },
+  {
+    "claveItem": "pintura.latex_cielorrasos",
+    "cantCompra": 5,
+    "derivacion": "Ninguna superficie está escrita: 3,20 × 4,10 = 13,12 m² y 2,50 × 3,00 = 7,50 m² ⇒ 20,62 m². 2 manos a 10 m²/L = 4,12 L netos; +5 % = 4,33 L; latas 1×4 + 1×1 = 5 L."
+  },
+  {
+    "claveItem": "terminaciones.solado.porcelanato",
+    "cantCompra": 23,
+    "derivacion": "Porcelanato en los dos ambientes, medido con la superficie derivada: 13,12 + 7,50 = 20,62 m² netos; +10 % = 22,68 m²; se compra por m² enteros ⇒ 23 m²."
+  },
+  {
+    "claveItem": "terminaciones.zocalo.madera",
+    "cantCompra": 27,
+    "derivacion": "Zócalo de madera en los dos, medido con el perímetro derivado: 14,60 + 11,00 = 25,60 ml netos; +5 % = 26,88 ml ⇒ 27 ml."
+  },
+  {
+    "claveItem": "terminaciones.cielorraso.yeso",
+    "cantCompra": 24,
+    "derivacion": "Cielorraso de yeso sobre la misma superficie derivada: 20,62 m² netos; +12 % = 23,09 m² ⇒ 24 m²."
+  },
+  {
+    "claveItem": "terminaciones.contrapiso",
+    "cantCompra": 20.62,
+    "derivacion": "Debajo de cada m² de solado hay un contrapiso: los mismos 20,62 m² netos, sin desperdicio y contratado global ⇒ 20,62 m²."
+  },
+  {
+    "claveItem": "terminaciones.carpeta",
+    "cantCompra": 20.62,
+    "derivacion": "Ídem la carpeta de nivelación: 20,62 m²."
+  }
+]

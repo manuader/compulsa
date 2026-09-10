@@ -41,6 +41,12 @@ import {
 } from '@/db/schema';
 import type { ConteoProvider } from '@/lib/analysis/conteo-tipos';
 import {
+  CANTIDAD_NO_ES_ENTERA,
+  CANTIDAD_SIN_VALOR,
+  confirmarLote,
+  responderHallazgo,
+} from '@/lib/bandeja/resolver';
+import {
   ACCION_CONTEO,
   ACCION_SIN_RESULTADO,
   contarEnPlantas,
@@ -494,5 +500,186 @@ describe('la fase, enchufada al pipeline', () => {
     expect(consulta?.estado).toBe('descartado');
 
     expect(await acciones()).toContain(ACCION_CONTEO);
+  });
+});
+
+/**
+ * La otra mitad de la misma consulta: cuando la pasada de conteo no encuentra
+ * nada, el arquitecto tipea el número a mano — y ese número tiene que llegar al
+ * cómputo igual que si lo hubiera contado el sistema.
+ *
+ * **Hasta esta ola no llegaba.** El hallazgo no lleva `target_ref` (el número no
+ * es un atributo de ninguna fila de la planilla), así que responderlo caía al
+ * camino de «guardar lo que se dijo sin inventarle un atributo a nadie»: la
+ * consulta se cerraba con una nota, el ítem seguía en una unidad supuesta y
+ * nada lo decía. Es lo que le pasó a Manu en Segurola 2580 — tipeó 1, 2 y 1 y
+ * los tres números se perdieron.
+ */
+describe('el arquitecto contesta la cantidad a mano', () => {
+  const actor = () => ({ usuarioId, email: 'arq@estudiosur.ar' });
+
+  it('el número escrito entra como dato de obra y el ítem computa esa cantidad', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    const resultado = await responderHallazgo(
+      { obraId, hallazgoId: consulta!.id, valor: '3' },
+      actor(),
+    );
+
+    expect(resultado).toEqual({ ok: true });
+
+    const [dato] = await db
+      .select()
+      .from(datosObra)
+      .where(and(eq(datosObra.obraId, obraId), eq(datosObra.clave, CLAVE_DATO)));
+    expect(dato?.valorJson).toEqual({ valor: 3, unidad: 'u' });
+    // Lo cargó una persona: le gana a cualquier conteo posterior y el pipeline
+    // no lo pisa (`datos_obra.definido_por`).
+    expect(dato?.origen).toBe('explicito');
+    expect(dato?.definidoPor).toBe(usuarioId);
+
+    const item = await itemPorClave('aberturas.CA01');
+    expect(item?.cantNeta).toBe(3);
+    expect(item?.cantCompra).toBe(3);
+    // Lo puso una persona, así que el ítem deja de ser un supuesto del rubro.
+    expect(item?.origen).toBe('explicito');
+
+    const cerrada = await hallazgoPorClave(CLAVE);
+    expect(cerrada?.estado).toBe('respondido');
+    expect(cerrada?.resueltoPor).toBe(usuarioId);
+    expect(cerrada?.respuestaJson).toMatchObject({ clave: CLAVE_DATO, valor: 3 });
+  });
+
+  it('la tarjeta que manda el valor por campo llega al mismo lugar', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    await responderHallazgo(
+      { obraId, hallazgoId: consulta!.id, valores: { cantidad: '2' } },
+      actor(),
+    );
+
+    expect((await itemPorClave('aberturas.CA01'))?.cantNeta).toBe(2);
+  });
+
+  it('audita el dato con la clave del expediente y el tag', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+    await responderHallazgo({ obraId, hallazgoId: consulta!.id, valor: '2' }, actor());
+
+    const [registro] = await db
+      .select()
+      .from(auditoria)
+      .where(and(eq(auditoria.obraId, obraId), eq(auditoria.accion, 'dato_obra_definido')));
+
+    expect(registro?.targetRef).toBe(`datos_obra:${CLAVE_DATO}`);
+    expect(registro?.actorTipo).toBe('usuario');
+    expect(registro?.diffJson).toMatchObject({ tag: 'CA01' });
+  });
+
+  /**
+   * Media carpintería no existe, y `cantidadDeclarada` la ignora en silencio: si
+   * el 2,5 se dejara escribir, la consulta quedaría cerrada, el dato guardado y
+   * el ítem en una unidad, sin nada que lo dijera.
+   */
+  it('rechaza una cantidad que no es un entero y deja la consulta abierta', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    const resultado = await responderHallazgo(
+      { obraId, hallazgoId: consulta!.id, valor: '2,5' },
+      actor(),
+    );
+
+    expect(resultado).toEqual({ ok: false, error: CANTIDAD_NO_ES_ENTERA });
+    expect((await hallazgoPorClave(CLAVE))?.estado).toBe('abierto');
+    expect(
+      await db
+        .select()
+        .from(datosObra)
+        .where(and(eq(datosObra.obraId, obraId), eq(datosObra.clave, CLAVE_DATO))),
+    ).toEqual([]);
+  });
+
+  it('rechaza un cero, un negativo y un texto: la consulta sigue esperando', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    for (const valor of ['0', '-2', 'dos']) {
+      const resultado = await responderHallazgo(
+        { obraId, hallazgoId: consulta!.id, valor },
+        actor(),
+      );
+      expect(resultado.ok, `«${valor}» no puede cerrar la consulta`).toBe(false);
+    }
+
+    expect((await hallazgoPorClave(CLAVE))?.estado).toBe('abierto');
+    expect((await itemPorClave('aberturas.CA01'))?.cantNeta).toBe(1);
+  });
+
+  it('sin valor pide el número en vez de cerrar con una nota', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    const resultado = await responderHallazgo(
+      { obraId, hallazgoId: consulta!.id, nota: 'después lo miro' },
+      actor(),
+    );
+
+    expect(resultado).toEqual({ ok: false, error: CANTIDAD_SIN_VALOR });
+    expect((await hallazgoPorClave(CLAVE))?.estado).toBe('abierto');
+  });
+
+  /**
+   * La otra puerta de la misma consulta: la propuesta que dejó el conteo con
+   * poca confianza, confirmada desde el botón de lote. Sin esta rama el lote la
+   * salteaba y el contador del botón mentía.
+   */
+  it('confirmar en lote la propuesta del conteo escribe el mismo dato', async () => {
+    const provider: ConteoProvider = {
+      nombre: 'conteo-flojo',
+      async contarEnLamina() {
+        return [
+          {
+            clave: CLAVE,
+            tag: 'CA01',
+            cantidad: 3,
+            bbox: [0.15, 0.35, 0.5, 0.4],
+            donde: 'no se leen bien los rótulos',
+            confianza: 0.4,
+          },
+        ];
+      },
+    };
+    await contarEnPlantas(obraId, { db, storage, provider });
+    const consulta = await hallazgoPorClave(CLAVE);
+
+    const resultado = await confirmarLote(
+      { obraId, hallazgoIds: [consulta!.id] },
+      actor(),
+    );
+
+    expect(resultado).toEqual({ ok: true, confirmadas: 1, salteadas: 0 });
+    const [dato] = await db
+      .select()
+      .from(datosObra)
+      .where(and(eq(datosObra.obraId, obraId), eq(datosObra.clave, CLAVE_DATO)));
+    expect(dato?.valorJson).toEqual({ valor: 3, unidad: 'u' });
+    expect((await itemPorClave('aberturas.CA01'))?.cantNeta).toBe(3);
+  });
+
+  /**
+   * La respuesta a mano es de una persona: el conteo que corre después no la
+   * pisa. Es la misma regla de `datos_obra.definido_por` de siempre, dicha
+   * sobre la clave que estrenó esta ola.
+   */
+  it('lo que cargó una persona le gana al conteo que corre después', async () => {
+    const consulta = await hallazgoPorClave(CLAVE);
+    await responderHallazgo({ obraId, hallazgoId: consulta!.id, valor: '3' }, actor());
+
+    await contarEnPlantas(obraId, { db, storage });
+    await recomputarObra(obraId, { db });
+
+    const [dato] = await db
+      .select()
+      .from(datosObra)
+      .where(and(eq(datosObra.obraId, obraId), eq(datosObra.clave, CLAVE_DATO)));
+    expect(dato?.valorJson).toEqual({ valor: 3, unidad: 'u' });
+    expect((await itemPorClave('aberturas.CA01'))?.cantNeta).toBe(3);
   });
 });

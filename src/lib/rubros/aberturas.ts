@@ -75,6 +75,19 @@ const RUBRO = 'aberturas';
 export const PREFIJO_CANTIDAD_PLANILLA = `${RUBRO}.cantidad_planilla.`;
 
 /**
+ * Cómo se llama el único campo de esa consulta, en los tres lugares que tienen
+ * que coincidir o el número se pierde: el input de la tarjeta, la propuesta que
+ * deja el conteo dirigido (`valor_propuesto_json.valores`) y la respuesta que
+ * lee `responderHallazgo`.
+ *
+ * Vive acá y no en `pipeline/conteo.ts` porque el dueño de la consulta es el
+ * rubro que la abre; el conteo es un lector más. Que estuviera del lado del
+ * pipeline obligaba a la pantalla a repetir el string a mano, que es
+ * exactamente cómo se desincroniza.
+ */
+export const CAMPO_CANTIDAD = 'cantidad';
+
+/**
  * El dato de obra que dice **cuántas hay** de un tag: `cantidad_abertura.CA01`.
  *
  * Es un hecho de la obra y no un atributo de una entidad, y por eso vive en

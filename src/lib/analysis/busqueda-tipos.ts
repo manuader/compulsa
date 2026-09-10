@@ -2,8 +2,9 @@
  * Vocabulario compartido de la búsqueda dirigida.
  *
  * Es la **cuarta** familia de providers del módulo, hermana de `tipos.ts`
- * (láminas), `presupuesto-tipos.ts` (presupuestos) y `qa-tipos.ts` (preguntas al
- * expediente), y la que resuelve el reclamo que originó el rediseño: las medidas
+ * (láminas), `presupuesto-tipos.ts` (presupuestos), `qa-tipos.ts` (preguntas al
+ * expediente), `cruce-tipos.ts` (el expediente entero) y `conteo-tipos.ts` (su
+ * hermana chica: contar en una planta), y la que resuelve el reclamo que originó el rediseño: las medidas
  * de FP01 están escritas en la planilla de carpinterías (DET00) y el arquitecto
  * las estaba tipeando a mano porque la bandeja se las preguntaba de cero.
  *
@@ -27,9 +28,18 @@
  *
  * ## Qué NO hace esto (P4)
  *
- * Nada de acá escribe en `entidades.atributos_json`. Lo que se encuentra viaja a
- * `hallazgos.valor_propuesto_json` como **propuesta**, y el dato entra a la
- * entidad recién cuando el arquitecto confirma. Ver `src/lib/pipeline/busqueda.ts`.
+ * Nada de acá escribe en la base: los providers devuelven `DatoEncontrado[]` y
+ * es el pipeline el que decide qué hacer con eso.
+ *
+ * Y lo que decide cambió con la ola «el sistema ya lo sabe» (§3.1): **lo que se
+ * encuentra con confianza ≥ 0,50 se aplica**, como una fila `deducciones` con
+ * `estado: 'validada'` y `validado_por: null` —marcada, listada en «Para
+ * revisar» y reversible con un click—; por debajo del umbral sigue siendo una
+ * propuesta en `hallazgos.valor_propuesto_json`. Lo que **no** cambió es que
+ * `entidades.atributos_json` no se toca por este camino: ese es el camino de la
+ * confirmación de una persona, y un dato que entra por ahí queda sin marca y sin
+ * vuelta atrás. El detalle completo, con el porqué, en la decisión 1 de
+ * `src/lib/pipeline/busqueda.ts`.
  */
 import { z } from 'zod';
 

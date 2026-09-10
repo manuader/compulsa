@@ -100,12 +100,15 @@ No lo agregues sin necesidad: el día que haga falta rasterizar de verdad hay qu
 npm run dev          # dev server (PGlite local, migra al boot)
 npm run build        # build de producción
 npm start            # sirve el build
-npm test             # vitest (unit + integration) — 1127 tests, sin red
+npm test             # vitest (unit + integration) — 1832 tests, sin red
 npm run test:watch   # vitest en watch
 npm run golden       # harness de regresión de precisión contra el golden set
 npm run seed         # datos de demo (idempotente)
 npm run db:generate  # drizzle-kit generate (tras tocar src/db/schema.ts)
 npm run fixtures     # regenera los PDFs y fixtures de prueba
+npm run segurola -- <pdf>   # analiza una obra real con el modelo real y cuenta las consultas.
+                            # GASTA CRÉDITOS de la API (una llamada por lámina, más el cruce).
+                            # Sin gastar: COMPULSA_PROVIDER=mock npm run segurola -- <pdf>
 ```
 
 No corras `npm run build` con `npm run dev` levantado: comparten `.next/` y se pisan.
@@ -174,7 +177,7 @@ Lo que hay hoy, punta a punta.
   recomputos con cuántos ítems se movieron en cada uno.
 - Export XLSX por rubro y consolidado, con las láminas fuente de cada ítem.
 - Auditoría de toda escritura de agente y del usuario, con actor y diff, paginada por estudio.
-- Harness de precisión (`npm run golden`) sobre un golden set: error ≤ 2% por rubro (RNF-1).
+- Harness de precisión (`npm run golden`) sobre un golden set de cuatro obras: error ≤ 2% por rubro (RNF-1); hoy 0,00 % en los 61 ítems.
 
 ### La compulsa (F1)
 
@@ -203,11 +206,16 @@ Lo que hay hoy, punta a punta.
 ### Deducción y huecos (F2)
 
 - **Motor de reglas del §11 del PRD**: `planilla_plano`, `planta_corte`, `continuidad`,
-  `idem_tipologia` y `cierre_cotas`. Cada deducción llega con su regla, sus fuentes (dos láminas
-  como mínimo), su valor y su confianza; por debajo de 0,7 no se propone, se pregunta.
-- **Nada se escribe sin visto bueno**: la bandeja de deducciones propone, y validar es lo que
-  escribe el dato en el elemento y hace que el ítem salga marcado **deducido** con las fuentes de
-  la deducción. Rechazar lo devuelve a la bandeja de consultas como dato faltante.
+  `idem_tipologia` y `cierre_cotas`. A esas cinco deterministas se les sumaron después tres
+  familias que escriben en la misma tabla: `cruce` (F5), `medicion_grafica` (F5) y
+  `busqueda_dirigida` (2026-09-10). Cada deducción llega con su regla, sus fuentes (dos láminas
+  como mínimo), su valor y su confianza; por debajo de **0,50** —el umbral único desde
+  2026-09-10— no se aplica: se propone o se pregunta.
+- **Lo que tiene fuente entra marcado y reversible**: desde F5 una deducción que llega al umbral
+  nace validada y se aplica en la misma corrida, con el ítem marcado **deducido** y las fuentes de
+  la deducción a la vista. No desaparece el visto bueno: se mudó de «antes de computar» a «después
+  de computar», en la solapa **«Para revisar»** de la bandeja, donde un click la rechaza. Rechazar
+  la devuelve a la bandeja de consultas como dato faltante.
 - Nada estructural ni de seguridad se auto-propone (RF-506).
 - **Memoria de deducciones** en Markdown y **planilla de carpinterías derivada** en XLSX,
   descargables.
@@ -276,12 +284,12 @@ el día que se implementen.
 ## Testing
 
 ```bash
-npm test        # 71 suites, 1127 tests
-npm run golden  # regresión de precisión sobre el golden set (2 obras)
+npm test        # 116 suites, 1832 tests
+npm run golden  # regresión de precisión sobre el golden set (4 obras, 61 ítems, 0,00 %)
 ```
 
-Los tests **nunca** usan red ni `ANTHROPIC_API_KEY`: los cuatro providers —análisis, presupuesto,
-Q&A y búsqueda dirigida— son siempre el mock con fixtures. Los de integración corren sobre PGlite en memoria, uno por
+Los tests **nunca** usan red ni `ANTHROPIC_API_KEY`: los seis providers —análisis, presupuesto,
+Q&A, búsqueda dirigida, conteo dirigido y cruce— son siempre el mock con fixtures. Los de integración corren sobre PGlite en memoria, uno por
 suite, sin persistir nada. Los asserts pinean números exactos, no rangos. Ver
 [tests/CLAUDE.md](tests/CLAUDE.md).
 

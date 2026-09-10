@@ -32,6 +32,7 @@ import { formatearNumero } from '@/lib/computo/unidades';
 import { camposDelTarget } from '@/lib/hallazgos/target';
 import { CAMPO_DATO_OBRA, etiquetaDeDatoObra } from '@/lib/hallazgos/taxonomia';
 import { PREFIJO_ESCALA } from '@/lib/pipeline/claves';
+import { CAMPO_CANTIDAD, PREFIJO_CANTIDAD_PLANILLA } from '@/lib/rubros/aberturas';
 import {
   checklistEfectivoDeTodos,
   contarBloqueantes,
@@ -268,6 +269,9 @@ export default async function BandejaPage({
       campo: campos[0] ?? null,
       entidad: fila.targetRef ? (nombreEntidad.get(fila.targetRef.entidadId) ?? null) : null,
       esEscala: fila.clave.startsWith(PREFIJO_ESCALA),
+      // «Cuántas CA01 hay»: no apunta a ninguna entidad —el número es un hecho
+      // del expediente— pero se responde con UN número, no con una nota.
+      campoCantidad: fila.clave.startsWith(PREFIJO_CANTIDAD_PLANILLA) ? CAMPO_CANTIDAD : null,
       datoObra:
         dato === null
           ? null
