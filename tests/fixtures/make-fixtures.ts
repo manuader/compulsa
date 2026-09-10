@@ -11,12 +11,14 @@
  *   tests/fixtures/pdfs/obra-busqueda.pdf    2 páginas (planta sin acotar + planilla vacía)
  *   tests/fixtures/pdfs/obra-fases.pdf       2 páginas (planta sin alturas + corte)
  *   tests/fixtures/pdfs/obra-conjunta.pdf    6 páginas (el expediente completo: golden 3)
+ *   tests/fixtures/pdfs/obra-acotada.pdf     1 página (la planta acotada sin superficies: golden 4)
  *   tests/fixtures/analysis/obra-demo-p1..p3.json      qué "ve" el provider mock
  *   tests/fixtures/analysis/obra-reforma-p1..p2.json   ídem, para el golden 2
  *   tests/fixtures/analysis/escala-declarada-p1.json   ídem, para la escala asumida
  *   tests/fixtures/analysis/obra-busqueda-p1..p2.json  ídem, para la búsqueda dirigida
  *   tests/fixtures/analysis/obra-fases-p1..p2.json     ídem, para el pipeline por fases
  *   tests/fixtures/analysis/obra-conjunta-p1..p6.json  ídem, para el golden 3
+ *   tests/fixtures/analysis/obra-acotada-p1.json      ídem, para el golden 4
  *   tests/fixtures/analysis/busqueda/obra-busqueda-p2.json  qué "encuentra" la búsqueda
  *   tests/fixtures/analysis/busqueda/obra-fases-p2.json     ídem, la altura en el corte
  *   tests/fixtures/analysis/cruce/obra-fases.json      qué **relaciona** el cruce (por obra)
@@ -1084,6 +1086,95 @@ const CRUCE_OBRA_CONJUNTA = {
 };
 
 // ---------------------------------------------------------------------------
+// obra-acotada.pdf — el cuarto caso del golden set (tests/golden/obra-acotada)
+//
+// Una sola lámina, y el caso más chico del set a propósito: **una planta que
+// acota sus locales y no declara ni una superficie**. Es la documentación
+// argentina de todos los días —el proyectista escribe 3,20 y 4,10 al costado
+// del local y no vuelve a escribir 13,12 m² en ningún lado— y es exactamente lo
+// que Segurola 2580 le sacaba al arquitecto en seis consultas
+// `pintura.superficie_ambiente.*` sobre ambientes que el modelo había leído
+// perfecto.
+//
+// Lo que el caso prueba, de punta a punta:
+//
+//   · la **derivación** (`src/lib/computo/derivar.ts`): superficie = ancho ×
+//     largo y perímetro = 2 × (ancho + largo), con origen `deducido`;
+//   · que esa cuenta le **gana a la medición gráfica**. Los dos ambientes están
+//     dibujados a escala en una planta, así que la medición sí los mide y deja
+//     sus dos deducciones `medicion_grafica` en la base (13,16 y 7,47 m²,
+//     midiendo el rectángulo, a 0,5 de confianza) — y pierde, porque una cota
+//     escrita está un escalón más arriba en la cadena de respaldo. Los siete
+//     ítems salen `deducido` y ninguno `inferido`;
+//   · que la bandeja queda **sin una sola consulta de superficie ni de
+//     perímetro**, que es el número del que se trató la ola.
+//
+// Los rectángulos NO son decorativos: cada uno está dibujado a la medida que su
+// entidad declara, a 1:50 sobre A4 apaisado (`pts = m / (0,0254/72 × 50)`). Un
+// fixture donde el dibujo dijera una cosa y la cota otra probaría que la
+// derivación gana por accidente, no por diseño (tests/CLAUDE.md, regla 6).
+//
+// La altura de local SÍ está escrita en los dos: sin ella no habría m² de
+// pared, y lo que este caso mide es la superficie derivada, no la cadena de
+// respaldo del cruce — eso lo mide `obra-conjunta`.
+// ---------------------------------------------------------------------------
+
+const AC1: AnalisisLamina = {
+  rotulo: {
+    titulo: 'PLANTA PB',
+    codigo: 'A-01',
+    disciplina: 'arquitectura',
+    tipoLamina: 'planta',
+    escala: '1:50',
+    escalaConfiable: true,
+    revision: '0',
+    confianza: 0.94,
+  },
+  entidades: [
+    {
+      // 3,20 × 4,10 acotados ⇒ 13,12 m² y 14,60 m de perímetro, ninguno escrito.
+      tipo: 'ambiente',
+      nombre: 'Estar',
+      bbox: [0.08, 0.2, 0.216, 0.39],
+      confianza: 0.92,
+      estadoReforma: 'na',
+      atributos: {
+        anchoM: 3.2,
+        largoM: 4.1,
+        alturaM: 2.6,
+        vanosM2: 2,
+        nivel: 'PB',
+        solado: 'porcelanato',
+        zocalo: 'madera',
+        cielorraso: 'yeso',
+      },
+    },
+    {
+      // 2,50 × 3,00 ⇒ 7,50 m² y 11,00 m.
+      tipo: 'ambiente',
+      nombre: 'Cocina',
+      bbox: [0.32, 0.2, 0.168, 0.286],
+      confianza: 0.9,
+      estadoReforma: 'na',
+      atributos: {
+        anchoM: 2.5,
+        largoM: 3,
+        alturaM: 2.6,
+        vanosM2: 1,
+        nivel: 'PB',
+        solado: 'porcelanato',
+        zocalo: 'madera',
+        cielorraso: 'yeso',
+      },
+    },
+  ],
+};
+
+const LAMINAS_ACOTADA: Lamina[] = [
+  { clave: 'obra-acotada-p1', encabezado: 'PLANTA PB — 1:50', analisis: AC1 },
+];
+
+// ---------------------------------------------------------------------------
 // Dibujo
 // ---------------------------------------------------------------------------
 
@@ -1231,6 +1322,7 @@ async function main(): Promise<void> {
     ['obra-busqueda.pdf', await documentoDe(LAMINAS_BUSQUEDA)],
     ['obra-fases.pdf', await documentoDe(LAMINAS_FASES)],
     ['obra-conjunta.pdf', await documentoDe(LAMINAS_CONJUNTA)],
+    ['obra-acotada.pdf', await documentoDe(LAMINAS_ACOTADA)],
   ];
   for (const [nombre, bytes] of pdfs) {
     const destino = new URL(nombre, DIR_PDFS);
@@ -1245,6 +1337,7 @@ async function main(): Promise<void> {
     ...LAMINAS_BUSQUEDA,
     ...LAMINAS_FASES,
     ...LAMINAS_CONJUNTA,
+    ...LAMINAS_ACOTADA,
   ];
   for (const lamina of todas) {
     // Los fixtures son el contrato de los tests: si no validan, no se escriben.

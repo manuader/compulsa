@@ -1,0 +1,7 @@
+{
+  "nombre": "Obra Acotada",
+  "tipoObra": "nueva",
+  "zona": "CABA",
+  "documentos": ["tests/fixtures/pdfs/obra-acotada.pdf"],
+  "validarDeducciones": false
+}

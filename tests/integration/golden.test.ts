@@ -6,13 +6,14 @@
  *
  *  - **La corrida real:** cada obra de `tests/golden/` se procesa con el
  *    pipeline completo sobre PGlite en memoria y se compara contra su
- *    `expected-computo.json`, escrito a mano. Hoy el error es CERO en los 54
- *    ítems de los tres casos: el 2 % de RNF-1 es el techo del contrato, no el
+ *    `expected-computo.json`, escrito a mano. Hoy el error es CERO en los 61
+ *    ítems de los cuatro casos: el 2 % de RNF-1 es el techo del contrato, no el
  *    objetivo. Si este test se pone en rojo, o el cambio está mal o el esperado
  *    está mal — decidilo y dejalo escrito en el commit (`tests/CLAUDE.md` §3).
- *    El tercer caso, `obra-conjunta`, mide algo que los otros dos no: que la
- *    bandeja quede **sin** consultas de altura, que es de lo que se trató la
- *    ola del expediente como conjunto.
+ *    Los dos últimos casos miden algo que los dos primeros no: `obra-conjunta`,
+ *    que la bandeja quede **sin** consultas de altura —la ola del expediente
+ *    como conjunto—, y `obra-acotada`, que un local acotado no genere una sola
+ *    consulta de superficie —la ola de «el sistema ya lo sabe»—.
  *  - **El harness en sí:** los tres modos de fallo (ítem esperado ausente, ítem
  *    extra, rubro por encima del umbral) se ejercitan sobre el núcleo puro. Un
  *    harness que no sabe ponerse en rojo no protege nada.
@@ -65,7 +66,7 @@ describe('golden set — corrida real del pipeline', () => {
     'todos los casos quedan dentro del contrato de precisión (RNF-1)',
     async () => {
       const casos = await listarCasosGolden();
-      expect(casos).toEqual(['obra-conjunta', 'obra-demo', 'obra-reforma']);
+      expect(casos).toEqual(['obra-acotada', 'obra-conjunta', 'obra-demo', 'obra-reforma']);
 
       for (const caso of casos) {
         const resultado = await correr(caso);
@@ -225,6 +226,63 @@ describe('golden set — corrida real del pipeline', () => {
       expect(resultado.hallazgosAbiertos).not.toContain('dato_obra.altura_revestimiento.general');
       // Y ninguna consulta abierta pide una altura por entidad, tampoco.
       expect(resultado.hallazgosAbiertos.filter((c) => c.includes('altura'))).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  /**
+   * El golden 4: la planta que acota y no declara superficies.
+   *
+   * Es el caso más chico del set y el que mide lo que la ola «el sistema ya lo
+   * sabe» vino a arreglar. La documentación argentina de todos los días escribe
+   * 3,20 y 4,10 al costado del local y no vuelve a escribir 13,12 m² en ningún
+   * lado; hasta esta ola el sistema leía bien esas dos cotas, no hacía la
+   * cuenta, y le devolvía al arquitecto una consulta
+   * `pintura.superficie_ambiente.*` por ambiente. Segurola 2580 tuvo seis.
+   *
+   * Los siete ítems son la prueba de que la cuenta se hace **y de dónde salió**:
+   * ninguno estaría acá sin la derivación, todos salen `deducido`, y la bandeja
+   * queda en cero — ni una consulta de superficie, ni una de perímetro.
+   */
+  it(
+    'obra-acotada deriva sus superficies de las cotas y no pregunta ninguna',
+    async () => {
+      const resultado = await correr('obra-acotada');
+
+      expect(resultado.comparaciones).toHaveLength(7);
+      expect(resultado.porRubro.map((f) => [f.rubro, f.items])).toEqual([
+        ['pintura', 2],
+        ['terminaciones', 5],
+      ]);
+      expect(resultado.comparaciones.filter((c) => c.error !== 0)).toEqual([]);
+
+      const reales = new Map(resultado.comparaciones.map((c) => [c.claveItem, c.real]));
+      // Superficie: 3,20 × 4,10 = 13,12 y 2,50 × 3,00 = 7,50 ⇒ 20,62 m², que es
+      // exactamente lo que compran el contrapiso y la carpeta.
+      expect(reales.get('terminaciones.contrapiso')).toBe(20.62);
+      expect(reales.get('terminaciones.carpeta')).toBe(20.62);
+      // Perímetro: 2 × (3,20 + 4,10) = 14,60 y 2 × (2,50 + 3,00) = 11,00 ⇒
+      // 25,60 ml de zócalo, +5 % = 26,88 ⇒ 27.
+      expect(reales.get('terminaciones.zocalo.madera')).toBe(27);
+
+      // **Los siete salen `deducido`.** No es un detalle de etiquetado: es la
+      // diferencia entre un número que el plano escribió y uno que el sistema
+      // calculó, y el arquitecto tiene que poder ver cuál es cuál.
+      expect(Object.values(resultado.origenes)).toEqual(
+        Array.from({ length: 7 }, () => 'deducido'),
+      );
+      /**
+       * Y ninguno `inferido`, que es la mitad menos obvia del caso: los dos
+       * ambientes **están dibujados a escala**, así que la medición gráfica los
+       * mide igual (13,16 y 7,47 m²) y deja sus deducciones en la base. La
+       * derivación se las lleva por delante porque una cota escrita está un
+       * escalón más arriba en la cadena de respaldo — y si ese orden se
+       * invirtiera, este assert es el que lo diría.
+       */
+      expect(Object.values(resultado.origenes)).not.toContain('inferido');
+
+      // Cero consultas. Ni de superficie, ni de perímetro, ni de nada.
+      expect(resultado.hallazgosAbiertos).toEqual([]);
     },
     TIMEOUT_MS,
   );

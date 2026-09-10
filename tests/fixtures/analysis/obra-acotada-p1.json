@@ -1,0 +1,58 @@
+{
+  "rotulo": {
+    "titulo": "PLANTA PB",
+    "codigo": "A-01",
+    "disciplina": "arquitectura",
+    "tipoLamina": "planta",
+    "escala": "1:50",
+    "escalaConfiable": true,
+    "revision": "0",
+    "confianza": 0.94
+  },
+  "entidades": [
+    {
+      "tipo": "ambiente",
+      "nombre": "Estar",
+      "bbox": [
+        0.08,
+        0.2,
+        0.216,
+        0.39
+      ],
+      "confianza": 0.92,
+      "estadoReforma": "na",
+      "atributos": {
+        "anchoM": 3.2,
+        "largoM": 4.1,
+        "alturaM": 2.6,
+        "vanosM2": 2,
+        "nivel": "PB",
+        "solado": "porcelanato",
+        "zocalo": "madera",
+        "cielorraso": "yeso"
+      }
+    },
+    {
+      "tipo": "ambiente",
+      "nombre": "Cocina",
+      "bbox": [
+        0.32,
+        0.2,
+        0.168,
+        0.286
+      ],
+      "confianza": 0.9,
+      "estadoReforma": "na",
+      "atributos": {
+        "anchoM": 2.5,
+        "largoM": 3,
+        "alturaM": 2.6,
+        "vanosM2": 1,
+        "nivel": "PB",
+        "solado": "porcelanato",
+        "zocalo": "madera",
+        "cielorraso": "yeso"
+      }
+    }
+  ]
+}
