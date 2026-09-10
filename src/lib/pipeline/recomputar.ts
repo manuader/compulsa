@@ -543,14 +543,14 @@ export function claveDeDeduccion(fila: { entidadId: string; campo: string }): st
  * alguien apriete un botón. Preguntar por un dato que dos láminas ya dicen es la
  * otra cara de inventarlo — las dos hacen perder el tiempo del arquitecto.
  *
- * La línea es el `UMBRAL_DEDUCCION` de siempre (0,7): arriba nace `validada` con
+ * La línea es el `UMBRAL_DEDUCCION` único de 0,50 (§3.1): arriba nace `validada` con
  * `validado_por = null` —el sistema se hace cargo, y se ve en la bandeja quién
  * validó qué— y abajo nace `propuesta`, como hasta hoy.
  *
  * `medicion_grafica` va por **regla propia y no por umbral**: mide sobre el
  * dibujo con confianza fija 0,5 y aun así entra, porque su honestidad no está en
  * hacer esperar la fila sino en el `origen: 'inferido'` que le deja al ítem
- * (§5.5). El 0,7 gobierna a las deterministas y al cruce.
+ * (§5.5). El 0,50 gobierna a las deterministas y al cruce.
  *
  * Nada de esto pisa una fila ya decidida: eso lo garantiza
  * `sincronizarDeducciones`, que solo consulta esta función al **insertar**.

@@ -1120,9 +1120,10 @@ function redondearM2(valor: number): number {
  * documento.
  *
  * Las deducciones que salen de acá nacen **validadas por regla propia** (§5.5):
- * no pasan por el umbral de 0,7 —su confianza es 0,5 fija— porque no son una
- * deducción documental sino una medición, y el ítem que se apoye en ellas sale
- * `origen: 'inferido'`, que es lo que las distingue de todo lo demás.
+ * no dependen del umbral —su confianza es 0,5 fija, que desde §3.1 lo empata—
+ * porque no son una deducción documental sino una medición, y el ítem que se
+ * apoye en ellas sale `origen: 'inferido'`, que es lo que las distingue de todo
+ * lo demás.
  *
  * Se mide solo lo de **este** documento: las láminas de otro se midieron cuando
  * se subió, y sus filas siguen ahí (una `validada` no la borra el recompute).

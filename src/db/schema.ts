@@ -665,7 +665,7 @@ export const priceIndex = pgTable(
  *
  * Nunca se escribe sola en la entidad: nace `propuesta` y solo al validarla el
  * atributo baja a `entidades.atributos_json` (P4, deducir no es inventar).
- * `fuentes_json` lleva ≥ 2 láminas y `confianza < 0,7` no se propone.
+ * `fuentes_json` lleva ≥ 2 láminas y `confianza < 0,50` no se propone (§3.1).
  */
 export const deducciones = pgTable(
   'deducciones',

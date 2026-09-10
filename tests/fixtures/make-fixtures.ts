@@ -659,7 +659,7 @@ const BUSQUEDA_OBRA_BUSQUEDA_P2: HallazgoBuscado[] = [
 // `altura_revestimiento.general` = 2,10 m, otro hecho de la obra entera.
 //
 // Nada de esta obra pide un clic: `validarDeducciones` queda en `false` a
-// propósito. Todo lo que se aplica se auto-valida por confianza (≥ 0,70), y lo
+// propósito. Todo lo que se aplica se auto-valida por confianza (≥ 0,50), y lo
 // que el golden mide es la obra tal como sale del pipeline.
 // ---------------------------------------------------------------------------
 
@@ -1039,7 +1039,7 @@ const LAMINAS_CONJUNTA: Lamina[] = [
  *   · `altura_revestimiento.general` = 2,10 m, leída en el cuadro de locales,
  *     que es lo que le falta al revestimiento del baño para tener m².
  *
- * Las dos por encima del umbral de 0,70: se escriben en `datos_obra` y se
+ * Las dos por encima del umbral de 0,50: se escriben en `datos_obra` y se
  * aplican en la misma corrida. `completados` queda vacío a propósito — lo que
  * este caso prueba no es completar un campo de una entidad, sino que **un hecho
  * del expediente alcanza para todas las que lo esperan**.

@@ -5,7 +5,7 @@ El corazón del producto: motor de cómputo **puro** (sin I/O, sin DB, sin fetch
 ## Principios que el código tiene que hacer cumplir (PRD §2 y §12)
 
 - **P2 — cantidad neta ≠ cantidad de compra.** Cada ítem lleva: `cantNeta` (lo que la obra necesita), `desperdicioPct` (default por material, configurable), `cantCompra` (redondeada HACIA ARRIBA a presentación comercial). `cantCompra = ceilAPresentacion(cantNeta * (1 + desperdicioPct/100))`. Nunca redondear hacia abajo; nunca computar compra sin desperdicio.
-- **P3/P4 — taxonomía estricta (§11):** todo dato requerido por el checklist de un rubro cae en exactamente una clase: `explicito` | `deducible` | `supuesto` | `existente` | `faltante`. Lo no resuelto genera un hallazgo, jamás un valor inventado. Confianza < 0.7 degrada a consulta (regla de oro b).
+- **P3/P4 — taxonomía estricta (§11):** todo dato requerido por el checklist de un rubro cae en exactamente una clase: `explicito` | `deducible` | `supuesto` | `existente` | `faltante`. Lo no resuelto genera un hallazgo, jamás un valor inventado. Confianza < 0.5 degrada a consulta (regla de oro b, con el umbral único de §3.1); entre 0,50 y 0,70 el ítem se computa **marcado**.
 - **Reforma:** entidades con `estadoReforma: 'existente'` **no se computan**; `'demoler'` computa solo demolición/retiro; `'nueva'` computa completo.
 - **Estructural/seguridad (RF-506):** cualquier dato de esa índole va a hallazgo `"consultar profesional competente"`, nunca a auto-cómputo.
 

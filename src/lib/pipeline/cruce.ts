@@ -15,7 +15,7 @@
  *     lo que el modelo no podría decir, y los descartes se cuentan por
  *     categoría en la auditoría de la corrida (RNF-7: si el cruce está tirando
  *     la mitad de lo que devuelve, hay que poder verlo).
- *  2. **Umbral 0,7 para escribir.** Un dato de obra o un campo completado con
+ *  2. **Umbral 0,50 para escribir.** Un dato de obra o un campo completado con
  *     confianza `< UMBRAL_DEDUCCION` no entra: la regla de oro §11.b no tiene
  *     una excepción para el cruce. Lo omitido se cuenta en la auditoría.
  *  3. **Lo que decidió una persona no se pisa jamás.** Un `datos_obra` con
@@ -41,13 +41,13 @@
  *
  * ## Lo que esta fase NO hace (v1, documentado a propósito)
  *
- * Un **dato de obra con confianza < 0,7 se descarta**, no se propone. Una
+ * Un **dato de obra con confianza < 0,50 se descarta**, no se propone. Una
  * deducción `propuesta` necesita una entidad a la que apuntar (`deducciones`
  * tiene `entidad_id NOT NULL`) y un dato de obra no la tiene, así que hoy no
  * hay dónde dejarlo esperando revisión. Queda contado en la auditoría
  * (`datosOmitidos`) y el hueco sigue siendo una consulta honesta en la bandeja.
  *
- * Un **campo completado con confianza < 0,7** tampoco se escribe, y el motivo
+ * Un **campo completado con confianza < 0,50** tampoco se escribe, y el motivo
  * es distinto: nacería `propuesta`, y `sincronizarDeducciones()` borra en cada
  * recompute toda propuesta que el motor de reglas ya no sostenga —el cruce no
  * es el motor—, así que la fila se insertaría y se borraría en cada corrida.
@@ -498,7 +498,7 @@ async function aplicarCompletados(
       // (el contrato de la columna, `src/db/schema.ts`).
       valorJson: { [campo.campo]: campo.valor },
       confianza: campo.confianza,
-      // §5.4: una deducción de cruce con confianza ≥ 0,7 nace **validada** y se
+      // §5.4: una deducción de cruce con confianza ≥ 0,50 nace **validada** y se
       // aplica en la misma corrida. `validado_por` en `null` dice quién la
       // validó: nadie, la validó la regla.
       estado: 'validada' as const,

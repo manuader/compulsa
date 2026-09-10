@@ -108,7 +108,14 @@ const TONO_ORIGEN: Record<Origen, BadgeTone> = {
   inferido: 'warn',
 };
 
-/** Umbral de la regla de oro §11.b: por debajo, el dato se mira con lupa. */
+/**
+ * La línea del «miralo», que ya no es la del gate.
+ *
+ * El gate del §11.b bajó a 0,50 (§3.1) y lo que queda entre 0,50 y 0,70 entra al
+ * cómputo en vez de irse a la bandeja. Este 0,70 se queda donde está a propósito:
+ * es exactamente la banda nueva, y marcarla es lo que hace que «se computa
+ * marcado» signifique algo en la planilla.
+ */
 const CONFIANZA_BAJA = 0.7;
 
 export interface FilaItemProps {

@@ -505,7 +505,7 @@ describe('unicidades de F1–F4', () => {
     const [deduccion] = await db.insert(deducciones).values(base).returning();
     expect(deduccion.estado).toBe('propuesta');
     expect(deduccion.validadoPor).toBeNull();
-    // §11: toda deducción con ≥ 2 fuentes y confianza ≥ 0,7.
+    // §11: toda deducción con ≥ 2 fuentes y confianza ≥ 0,50 (§3.1).
     expect(deduccion.fuentesJson).toHaveLength(2);
     expect(deduccion.valorJson).toEqual({ alturaM: 2.6 });
 

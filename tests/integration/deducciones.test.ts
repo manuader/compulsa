@@ -3,7 +3,7 @@
  * al ítem `deducido`, y de vuelta.
  *
  * Desde §5.4 el paso del medio no lo da una persona: una deducción documental
- * con confianza ≥ 0,7 **nace validada** (`validado_por = null`) y se aplica en
+ * con confianza ≥ 0,50 (§3.1) **nace validada** (`validado_por = null`) y se aplica en
  * la misma corrida del recompute. Validar a mano sigue existiendo para lo que no
  * llega al umbral, y esos casos se arman con `volverAPropuesta()`.
  *
@@ -157,7 +157,7 @@ async function deduccionDe(codigoLamina: string, nombre: string, campo: string):
  *
  * Desde §5.4 una deducción documental con confianza suficiente nace `validada`
  * y se aplica sola: el camino de validarla a mano queda para lo que no llega al
- * umbral —hoy, el cruce por debajo de 0,7— y para la revisión de T11. Estos
+ * umbral —hoy, el cruce por debajo de 0,50— y para la revisión de T11. Estos
  * casos ejercitan ese camino, y este helper es el fixture que lo arma sin
  * inventar una deducción que el motor no produce.
  *

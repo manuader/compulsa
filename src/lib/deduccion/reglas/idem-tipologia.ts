@@ -5,9 +5,9 @@
  * del de otra —V2a de V2— y comparte tipología toma sus medidas.
  *
  * El factor bajo no es casualidad: el prefijo del tag es una convención de
- * dibujo, no un dato del expediente. Con 0,75 la regla apenas pasa el umbral de
- * 0,7, así que solo propone sobre lecturas muy limpias; cualquier duda del
- * análisis la deja afuera y el hueco va a consulta, que es lo correcto.
+ * dibujo, no un dato del expediente. Con 0,75 la regla propone solo sobre
+ * lecturas razonablemente limpias —una lectura por debajo de 0,67 ya no llega
+ * al umbral de 0,50—, y el hueco va a consulta, que es lo correcto.
  *
  * Tres guardas contra el falso positivo:
  *   - la tipología tiene que ser la misma (una P1 puerta jamás toma de una V2 ventana);

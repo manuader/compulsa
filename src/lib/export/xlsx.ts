@@ -443,7 +443,8 @@ function hojaReferencias(
   ]);
   hoja.addRow([
     'Confianza',
-    'De 0 a 1. Por debajo de 0,70 el dato quedó como consulta abierta en la bandeja.',
+    'De 0 a 1. Desde 0,50 el ítem se computa, y entre 0,50 y 0,70 va marcado: ' +
+      'miralo. Por debajo de 0,50 el dato quedó como consulta abierta en la bandeja.',
   ]);
   hoja.addRow([
     'Lámina(s) fuente',
