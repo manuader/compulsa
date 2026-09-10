@@ -561,7 +561,11 @@ const CRUCE_OBRA_FASES = {
       valor: '2,10',
       unidad: 'm',
       laminaCodigo: 'A-02',
-      confianza: 0.5,
+      // 0,4 y no 0,5: este dato existe para probar que el cruce **omite** lo
+      // que no llega al umbral, y con el umbral en 0,50 un 0,5 lo empata y
+      // entra. El fixture tiene que quedar del lado de afuera para que el
+      // caso siga probando lo que dice probar.
+      confianza: 0.4,
     },
   ],
   completados: [

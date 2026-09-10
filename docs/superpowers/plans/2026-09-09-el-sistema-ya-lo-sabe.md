@@ -323,3 +323,19 @@ Con el umbral en 0,50 entra más al cómputo, y la revisión se mudó acá: la c
 - **Orden y paralelismo:** T1 va **primero y sola** (mueve el suelo de todos los tests). Después T2, T3, T4, T5, T6 pueden ir en paralelo: paths disjuntos salvo `procesar.ts`, que tocan T4 (rama de escala) y T5 (fase de conteo) — **van una después de la otra**, T4 primero por ser la más chica. T7 después de T1. T8 al final.
 - **Tipos consistentes:** `DerivacionMedida` nace en T1/T2 y solo la consume T2; `UMBRAL_CONFIANZA` es el nombre existente y no se renombra; `'conteo_dirigido'` se agrega a la lista existente `ORIGENES_PROPUESTOS`.
 - **Riesgo principal:** T1 mueve muchos tests a la vez y la tentación es actualizarlos en masa. El plan lo prohíbe explícitamente: cada rojo se mira y se justifica, y el golden no se toca.
+
+---
+
+### Tarea T9: El detector de duplicados que el umbral hacía por accidente
+
+**Files:** Modify `src/lib/computo/sanity.ts`, `tests/unit/sanity.test.ts`.
+
+**Por qué existe:** bajar el umbral a 0,50 (T1) destapó que el 0,70 venía funcionando, sin haberse diseñado así, como detector de fallas de la unificación: cuando el cruce no reconoce que dos láminas hablan del mismo elemento, la deducción de continuidad quedaba abajo del umbral y el arquitecto recibía una consulta. Ahora entra, y el expediente computa **52 m² donde van 26**, en silencio. La unificación por `elemento_id` sigue siendo el arreglo de fondo; esto es la red para cuando el cruce no la logra.
+
+**Produces:** un sanity check nuevo, no bloqueante, que emite `inconsistencia` cuando dos o más entidades del **mismo tipo y mismo nombre** viven en láminas distintas **sin** compartir `elemento_id` y las dos computaron. Es exactamente el caso que la unificación tenía que haber juntado.
+
+- [ ] **Paso 1: el test primero** — dos `tabique` llamados `T1` en dos láminas, sin `elemento_id`, los dos con medidas ⇒ un hallazgo `sanity.posible_duplicado.tabique.T1`, `bloqueante: false`, que nombra las dos láminas y dice que el cómputo puede estar contando dos veces la misma cosa. Con `elemento_id` compartido ⇒ ningún hallazgo (la unificación hizo su trabajo). Un solo `T1` ⇒ ningún hallazgo.
+- [ ] **Paso 2: correr y verlo fallar**
+- [ ] **Paso 3: implementar** siguiendo el patrón de los sanity checks existentes del archivo
+- [ ] **Paso 4: verde + suite + golden** (los goldens no deberían moverse: sus fixtures no tienen duplicados sin unificar; si alguno se mueve, PARÁ y reportalo)
+- [ ] **Paso 5: commit**
