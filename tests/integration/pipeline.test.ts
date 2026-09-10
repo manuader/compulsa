@@ -38,18 +38,20 @@ import {
   ACCION_BUSQUEDA_FALLIDA,
   ACCION_PROCESANDO,
   actualizarLamina,
+  DESCRIPCION_ESCALA_BLOQUEADA,
   descripcionEscalaRelectura,
   PREFIJO_RECOMPUTO_FALLIDO,
   procesarDocumento,
   procesarLamina,
   RESPUESTA_ESCALA_ASUMIDA,
+  RESPUESTA_ESCALA_NO_APLICA,
   subirDocumento,
   TTL_PROCESANDO_MS,
 } from '@/lib/pipeline/procesar';
 import { parsearRefArchivo } from '@/lib/pipeline/refs';
 import type { StorageAdapter } from '@/lib/storage/index';
 import { crearStorageLocal } from '@/lib/storage/local';
-import type { Fuente, ObraContexto } from '@/types/domain';
+import type { Fuente, ObraContexto, TipoLamina } from '@/types/domain';
 
 import { createTestDb } from '../helpers/test-db';
 
@@ -160,6 +162,23 @@ function providerSinEntidades(): AnalysisProvider {
   return {
     async leerRotulo() {
       return { ...rotuloNulo(), escala: '1:100', escalaConfiable: true, confianza: 1 };
+    },
+    async extraerEntidades() {
+      return [];
+    },
+  };
+}
+
+/**
+ * El rótulo de una revisión que **ya no declara escala**: el campo viene en
+ * blanco, que es lo que devuelve el modelo cuando el rótulo nuevo dejó de
+ * imprimirla (`modoEscala` trata `'   '` igual que `null`). Sirve para llevar
+ * una lámina de `asumida` a `bloqueada` sin tocar la base a mano.
+ */
+function providerRotuloSinEscala(tipoLamina: TipoLamina | null = null): AnalysisProvider {
+  return {
+    async leerRotulo() {
+      return { ...rotuloNulo(), tipoLamina, escala: '  ', confianza: 0.9 };
     },
     async extraerEntidades() {
       return [];
@@ -958,6 +977,95 @@ describe('escala declarada pero no verificada (decisión 1)', () => {
     expect(despues.resueltoPor).toBe(usuarioId);
   });
 
+  /**
+   * El agujero que la revisión de T4 encontró, y que la ola vino a tapar.
+   *
+   * Cerrar la consulta de la escala asumida está bien —el rótulo la declara— y
+   * el cierre dice, con `resuelto_por` en `null`, que la cerró una corrida y no
+   * una persona. Pero eso solo sirve si **algo la puede volver a abrir**, y no
+   * lo había: el recompute no toca las claves `escala.` (`esClaveDelMotor`) y
+   * `upsertHallazgoEscala` se plantaba en el primer `estado !== 'abierto'`.
+   * Resultado: una lámina cuya revisión se queda sin escala terminaba en
+   * `bloqueada_escala` **y sin ninguna consulta abierta**, o sea sin nada que
+   * frenara `puedeAprobarRubro`. Un rubro aprobado sobre una lámina que nadie
+   * midió es exactamente lo que RF-201 existe para impedir.
+   */
+  it('si la revisión se queda sin escala, la consulta que cerró el sistema se reabre', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    // La cierra el código de esta versión, por el camino real: la fila que dejó
+    // abierta una corrida vieja se cierra sola como «escala asumida».
+    await consultaViejaDeEscala(lamina);
+    await procesarLamina(lamina.id, { db, storage });
+    const cerrada = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(cerrada.estado).toBe('respondido');
+    expect(cerrada.respuestaJson).toEqual({ ...RESPUESTA_ESCALA_ASUMIDA });
+
+    // Y ahora la revisión B: el rótulo dejó de declarar la escala.
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala() });
+
+    const [despues] = await db.select().from(laminas).where(eq(laminas.id, lamina.id));
+    expect(despues.estadoAnalisis).toBe('bloqueada_escala');
+    expect((despues.escala ?? '').trim()).toBe('');
+
+    const reabierta = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(reabierta.estado).toBe('abierto');
+    expect(reabierta.bloqueante).toBe(true);
+    expect(reabierta.tipo).toBe('faltante');
+    expect(reabierta.descripcion).toBe(DESCRIPCION_ESCALA_BLOQUEADA);
+    // La respuesta vieja se va: hablaba de una escala que ya no está.
+    expect(reabierta.respuestaJson).toBeNull();
+    expect(reabierta.resueltoPor).toBeNull();
+
+    // Lo que importa de verdad: el rubro vuelve a estar frenado (RF-201/RF-404).
+    const filas = await todosLosHallazgos();
+    expect(puedeAprobarRubro('seco', filas)).toEqual({ ok: false, bloqueantes: 1 });
+    expect((await auditoriaDe('hallazgo_reabierto')).length).toBe(1);
+  });
+
+  it('la lámina que ya está bloqueada no se reabre dos veces', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    await consultaViejaDeEscala(lamina);
+    await procesarLamina(lamina.id, { db, storage });
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala() });
+
+    const antes = (await todaLaAuditoria()).length;
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala() });
+
+    // La reapertura es un cambio de estado, no una escritura por corrida.
+    const escrituras = (await todaLaAuditoria())
+      .slice(antes)
+      .filter((fila) => ESCRITURAS_DE_DATOS.has(fila.accion));
+    expect(escrituras).toEqual([]);
+  });
+
+  it('lo que cerró una persona sigue cerrado aunque la lámina se quede sin escala', async () => {
+    const documento = await subirYProcesar('escala-declarada.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    const vieja = await consultaViejaDeEscala(lamina);
+    await db
+      .update(hallazgos)
+      .set({
+        estado: 'descartado',
+        respuestaJson: { nota: 'la escala la sé yo, no me la vuelvas a preguntar' },
+        resueltoPor: usuarioId,
+      })
+      .where(eq(hallazgos.id, vieja.id));
+
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala() });
+
+    // La lámina se bloquea igual —sin escala no se mide—, pero la consulta que
+    // él descartó no vuelve: `resuelto_por` seteado es la última palabra.
+    const [despues] = await db.select().from(laminas).where(eq(laminas.id, lamina.id));
+    expect(despues.estadoAnalisis).toBe('bloqueada_escala');
+    const suya = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(suya.estado).toBe('descartado');
+    expect(suya.respuestaJson).toEqual({ nota: 'la escala la sé yo, no me la vuelvas a preguntar' });
+    expect(suya.resueltoPor).toBe(usuarioId);
+    expect(await auditoriaDe('hallazgo_reabierto')).toEqual([]);
+  });
+
   it('reprocesar no abre nada ni deja un diff fantasma', async () => {
     const documento = await subirYProcesar('escala-declarada.pdf');
 
@@ -1043,6 +1151,41 @@ describe('una planilla sin escala declarada se lee igual', () => {
     // Una sola consulta de escala en toda la obra, y es la del plano sin escala.
     expect(deEscala).toHaveLength(1);
     expect(deEscala[0].bloqueante).toBe(true);
+  });
+
+  /**
+   * El mismo agujero por la otra puerta, y esta se abre sin tocar la base: una
+   * lámina que el rótulo clasificó como planilla —ahí la escala no aplica y la
+   * consulta se cierra— y que en la revisión siguiente vuelve a leerse como
+   * planta. Es un plano sin escala: bloquea (RF-201), y la consulta cerrada
+   * tiene que volver a abrirse con él.
+   */
+  it('la planilla que vuelve a ser un plano recupera su consulta de escala', async () => {
+    const documento = await subirYProcesar('sin-escala.pdf');
+    const [lamina] = await laminasDe(documento.id);
+    expect((await hallazgoPorClave(`escala.${lamina.id}`)).estado).toBe('abierto');
+
+    // Revisión A: el rótulo dice que es una planilla. Se lee y la consulta se
+    // cierra sola, porque en una tabla no se mide.
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala('planilla') });
+    const cerrada = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(cerrada.estado).toBe('respondido');
+    expect(cerrada.respuestaJson).toEqual({ ...RESPUESTA_ESCALA_NO_APLICA });
+    expect(cerrada.resueltoPor).toBeNull();
+
+    // Revisión B: era un plano. Vuelve a bloquear, y con la consulta a la vista.
+    await procesarLamina(lamina.id, { db, storage, provider: providerRotuloSinEscala('planta') });
+
+    const [despues] = await db.select().from(laminas).where(eq(laminas.id, lamina.id));
+    expect(despues.estadoAnalisis).toBe('bloqueada_escala');
+    const reabierta = await hallazgoPorClave(`escala.${lamina.id}`);
+    expect(reabierta.estado).toBe('abierto');
+    expect(reabierta.bloqueante).toBe(true);
+    expect(reabierta.respuestaJson).toBeNull();
+    expect(puedeAprobarRubro('seco', await todosLosHallazgos())).toEqual({
+      ok: false,
+      bloqueantes: 1,
+    });
   });
 });
 

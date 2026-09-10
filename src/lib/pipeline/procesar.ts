@@ -80,6 +80,7 @@ import {
   type Deduccion,
   type Documento,
   type Entidad,
+  type Hallazgo,
   type Lamina,
   type NuevaEntidad,
   type Obra,
@@ -186,7 +187,8 @@ export const RESPUESTA_ESCALA_NO_APLICA = {
  *
  * Se cierra con la forma automática y sin `resuelto_por`, que es lo que
  * distingue una consulta que resolvió una corrida de una que decidió una
- * persona.
+ * persona —y lo que la deja **reabrible**: si la lámina se queda sin escala
+ * declarada, `upsertHallazgoEscala` la vuelve a abrir bloqueante (RF-201).
  */
 export const RESPUESTA_ESCALA_ASUMIDA = {
   auto: 'la escala la declara el rótulo y el cómputo la asume: la fila lo dice con su marca',
@@ -1666,6 +1668,42 @@ async function sincronizarEntidades(
 }
 
 /**
+ * Las tres respuestas con las que **una corrida** cierra `escala.<laminaId>`.
+ *
+ * Están las tres y no solo la de la escala asumida a propósito: las tres son
+ * cierres que hizo el sistema porque en ese momento no hacía falta preguntar
+ * nada, y las tres pueden quedar viejas si la lámina cambia. La de la planilla
+ * es el caso vivo —una lámina que el rótulo clasificó como tabla y en la
+ * revisión siguiente vuelve a ser un plano—; la de la escala confirmada es el
+ * caso remoto (`escala_confiable` es de una sola vía, así que hoy no se llega),
+ * y entra igual porque el precio de los dos errores no es el mismo: reabrir de
+ * más es un click, y no reabrir es un rubro aprobado sobre una lámina que nadie
+ * midió.
+ */
+const RESPUESTAS_AUTOMATICAS_DE_ESCALA: readonly string[] = [
+  RESPUESTA_ESCALA_CONFIRMADA.auto,
+  RESPUESTA_ESCALA_NO_APLICA.auto,
+  RESPUESTA_ESCALA_ASUMIDA.auto,
+];
+
+/**
+ * `true` si esta consulta de escala la cerró una corrida y no una persona.
+ *
+ * Dos marcas, y las dos tienen que estar —igual que en `cerradoPorElRecompute`,
+ * que es la misma idea del otro lado del pipeline—: `resuelto_por` en `null` y
+ * una de las respuestas automáticas de arriba. Una fila cerrada a mano en la
+ * base, sin respuesta y sin quién, **no** cuenta: ante la duda, la decisión es
+ * de la persona.
+ */
+function cerradaPorElAnalisis(
+  fila: Pick<Hallazgo, 'estado' | 'resueltoPor' | 'respuestaJson'>,
+): boolean {
+  if (fila.estado === 'abierto' || fila.resueltoPor !== null) return false;
+  const auto = fila.respuestaJson?.auto;
+  return typeof auto === 'string' && RESPUESTAS_AUTOMATICAS_DE_ESCALA.includes(auto);
+}
+
+/**
  * Abre —o pone al día— la consulta bloqueante de escala de la lámina (RF-201).
  *
  * Es la **única** consulta de escala que abre el análisis, y es la de la lámina
@@ -1680,13 +1718,17 @@ async function sincronizarEntidades(
  * escala asumida abierto y en una revisión nueva se quedó sin escala declarada
  * pasa de supuesto a bloqueo sobre la misma fila.
  *
- * **Lo que el arquitecto cerró no se reabre.** Antes, una consulta cerrada se
- * volvía a abrir "porque la lámina sigue sin escala confiable", y eso era
- * insistir en cada reproceso con algo que él ya descartó a propósito. El camino
- * que justificaba reabrir no existe: `escala_confiable` es de una sola vía
- * (`fusionarRotulo`), así que una consulta que el pipeline cerró solo jamás
- * vuelve a hacer falta, y la única forma de tener una cerrada con la lámina sin
- * confirmar es que él la haya descartado.
+ * **Lo que una persona cerró no se reabre; lo que cerró el sistema, sí.** Esa
+ * es la línea, y es la misma que usa el recompute (`cerradoPorElRecompute`):
+ * `resuelto_por` seteado quiere decir que alguien decidió, y esa decisión no se
+ * revisa en cada corrida. Pero una consulta que cerró una corrida —porque el
+ * rótulo declaraba la escala, porque la lámina resultó ser una planilla, porque
+ * la escala se verificó— tiene que poder volver: si la lámina se queda sin
+ * escala declarada, RF-201 la bloquea otra vez y **la bandeja tiene que
+ * decirlo**. Sin esto la lámina quedaba en `bloqueada_escala` y sin ninguna
+ * consulta abierta que lo explicara, así que `puedeAprobarRubro` daba verde
+ * sobre un rubro que se computó sin ella: exactamente el agujero que RF-201
+ * existe para tapar.
  */
 async function upsertHallazgoEscala(db: Db, lamina: Lamina): Promise<void> {
   const clave = claveEscala(lamina.id);
@@ -1723,7 +1765,26 @@ async function upsertHallazgoEscala(db: Db, lamina: Lamina): Promise<void> {
     return;
   }
 
-  if (previo.estado !== 'abierto') return;
+  if (previo.estado !== 'abierto') {
+    // Lo que decidió una persona queda como está.
+    if (!cerradaPorElAnalisis(previo)) return;
+    // Y lo que cerró una corrida vuelve a abrirse con la forma bloqueante: la
+    // respuesta vieja se va (contaba una escala que ya no está) y `resuelto_por`
+    // se deja en `null`, que es lo que la sigue marcando como consulta del
+    // sistema. Reabrir solo pasa acá, con la lámina otra vez sin escala
+    // declarada: un reproceso que no cambia nada la encuentra ya abierta y no
+    // escribe.
+    await db
+      .update(hallazgos)
+      .set({ ...campos, estado: 'abierto', respuestaJson: null, resueltoPor: null })
+      .where(eq(hallazgos.id, previo.id));
+    await auditarAgente(lamina.obraId, 'hallazgo_reabierto', `hallazgos:${clave}`, {
+      estado: { antes: previo.estado, despues: 'abierto' },
+      cerradaCon: previo.respuestaJson?.auto ?? null,
+      motivo: 'La lámina volvió a quedarse sin escala declarada (RF-201).',
+    });
+    return;
+  }
 
   // Sin cambios no se escribe: un reproceso idéntico no puede dejar un diff
   // fantasma en `auditoria` ni mover el `updated_at` de la consulta.
@@ -2190,6 +2251,11 @@ async function analizarLamina(laminaId: string, deps: DepsPipeline): Promise<voi
     // automática y sin tocar `resuelto_por`, así se ve que las cerró el sistema
     // y no una persona; y lo que cerró una persona no se toca, que eso lo
     // garantiza el `estado !== 'abierto'` de `cerrarHallazgoEscala`.
+    //
+    // El cierre no es para siempre, y eso es lo que lo hace seguro: si una
+    // revisión posterior deja la lámina sin ninguna escala declarada,
+    // `upsertHallazgoEscala` reabre la que cerró el sistema y el bloqueo de
+    // RF-201 vuelve a verse en la bandeja.
     if (modo === 'asumida') {
       await cerrarHallazgoEscala(db, lamina, RESPUESTA_ESCALA_ASUMIDA);
     } else if (modo === 'bloqueada') {
