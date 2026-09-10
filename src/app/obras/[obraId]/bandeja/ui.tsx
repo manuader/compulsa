@@ -187,6 +187,17 @@ export interface ConsultaVista {
   /** `true` si es el bloqueo por escala de una lámina (RF-201). */
   esEscala: boolean;
   /**
+   * Puesto ⇒ la consulta pregunta **cuántas hay** de una carpintería que solo
+   * aparece en la planilla, y su respuesta escribe el dato de obra
+   * `cantidad_abertura.<TAG>` (§5.2). Es el nombre del input, y lo manda el
+   * server (`CAMPO_CANTIDAD`) para que la pantalla no repita el string.
+   *
+   * Sin esto la tarjeta caía al textarea de nota —la consulta no apunta a
+   * ninguna entidad— y el número que el arquitecto tipeaba se guardaba como
+   * comentario: consulta cerrada, ítem en una unidad, nada que lo dijera.
+   */
+  campoCantidad: string | null;
+  /**
    * Puesto ⇒ la consulta pide un **hecho de la obra** y no un campo de una
    * entidad (§5.2): un solo input, y responderlo escribe `datos_obra` una vez
    * para todas las entidades que lo estaban esperando.
@@ -264,6 +275,9 @@ function clavesDeInput(consulta: ConsultaVista): string[] {
   // Un dato de obra pide UN valor y su nombre lo dice la clave del dato, no un
   // campo de dominio: el input se llama como el server lo espera leer.
   if (consulta.datoObra) return [consulta.datoObra.campo];
+  // Ídem la cantidad de una carpintería: un solo número, y el nombre del input
+  // es el que el resolver lee y el que la propuesta del conteo ya trae.
+  if (consulta.campoCantidad) return [consulta.campoCantidad];
   return consulta.campos.length > 0 ? consulta.campos : [CLAVE_NOTA];
 }
 
@@ -531,6 +545,7 @@ function TarjetaConsulta({
   const completa = claves.every((clave) => (valores[clave] ?? '').trim() !== '');
 
   const dato = consulta.datoObra;
+  const cantidad = consulta.campoCantidad;
 
   function etiquetaDeClave(clave: string): string {
     if (clave === CLAVE_ESCALA) return 'Escala';
@@ -538,6 +553,7 @@ function TarjetaConsulta({
     // El dato de obra se nombra por lo que es ("Altura de local en PB (m)"), no
     // por su clave: `altura_local.PB` es un identificador nuestro.
     if (dato) return dato.unidad === null ? dato.etiqueta : `${dato.etiqueta} (${dato.unidad})`;
+    if (clave === cantidad) return 'Cuántas hay (u)';
     return etiquetaCampo(clave);
   }
 
@@ -550,6 +566,7 @@ function TarjetaConsulta({
     if (clave === CLAVE_ESCALA) return '1:100';
     if (clave === CLAVE_NOTA) return 'Escribí tu respuesta';
     if (dato) return dato.unidad === null ? 'Escribí el dato' : '2,60';
+    if (clave === cantidad) return '2';
     return esNumerica(clave) ? '2,05' : 'Escribí tu respuesta';
   }
 
@@ -585,6 +602,18 @@ function TarjetaConsulta({
           obraId,
           hallazgoId: consulta.id,
           valores: { [dato.campo]: valores[dato.campo] ?? '' },
+        }),
+      );
+      return;
+    }
+    // Cuántas hay: el mismo camino de un dato de obra, con el nombre de campo
+    // que el resolver espera. El número entra a `datos_obra`, no a una nota.
+    if (cantidad) {
+      correr(() =>
+        responderHallazgoAction({
+          obraId,
+          hallazgoId: consulta.id,
+          valores: { [cantidad]: valores[cantidad] ?? '' },
         }),
       );
       return;

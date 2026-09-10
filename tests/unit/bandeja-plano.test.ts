@@ -57,6 +57,7 @@ function consulta(extra: Partial<ConsultaVista> = {}): ConsultaVista {
     entidad: 'Abertura FP01',
     esEscala: false,
     datoObra: null,
+    campoCantidad: null,
     laminas: [{ laminaId: A01, etiqueta: 'A-01 · PLANTA PB' }],
     fuentes: [{ laminaId: A01, bbox: HUECO }],
     valorPropuesto: null,

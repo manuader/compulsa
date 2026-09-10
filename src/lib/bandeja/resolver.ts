@@ -76,6 +76,11 @@ import { CAMPO_DATO_OBRA } from '@/lib/hallazgos/taxonomia';
 import { PREFIJO_ESCALA } from '@/lib/pipeline/claves';
 import { actualizarLamina } from '@/lib/pipeline/procesar';
 import { recomputarObra } from '@/lib/pipeline/recomputar';
+import {
+  CAMPO_CANTIDAD,
+  claveCantidadDeObra,
+  PREFIJO_CANTIDAD_PLANILLA,
+} from '@/lib/rubros/aberturas';
 import type { StorageAdapter } from '@/lib/storage/index';
 import type { EstadoHallazgo, TargetDato } from '@/types/domain';
 
@@ -317,6 +322,22 @@ function laminaBloqueada(clave: string): string | null {
   return zUuid.safeParse(id).success ? id : null;
 }
 
+/**
+ * `aberturas.cantidad_planilla.CA01` → `CA01`; `null` si la clave es de otra
+ * familia.
+ *
+ * Existe porque esta consulta **pregunta un número que no es de ninguna
+ * entidad**. «Cuántas CA01 hay» no lo dice la fila de la planilla ni ninguna de
+ * las instancias sueltas: lo dice el expediente mirado entero, y por eso vive
+ * en `datos_obra` bajo `cantidad_abertura.<TAG>` — la misma clave que escribe
+ * la pasada de conteo dirigido (`src/lib/pipeline/conteo.ts`).
+ */
+function tagDeCantidadSupuesta(clave: string): string | null {
+  if (!clave.startsWith(PREFIJO_CANTIDAD_PLANILLA)) return null;
+  const tag = clave.slice(PREFIJO_CANTIDAD_PLANILLA.length).trim();
+  return tag === '' ? null : tag;
+}
+
 function conNota(base: Record<string, unknown>, nota: string | null | undefined): Record<string, unknown> {
   return nota ? { ...base, nota } : base;
 }
@@ -524,6 +545,28 @@ export async function responderHallazgo(
     }
     const propuesto = camposEscritos(valores)[0]?.[1] ?? '';
     return responderDatoObra(db, hallazgo, dato, texto !== '' ? texto : propuesto, notaLimpia, actor);
+  }
+
+  // «Hay dos CA01». Otro hecho de la obra entera, con la particularidad de que
+  // el hallazgo que lo pregunta es un `supuesto` —se puede confirmar en 1 con
+  // un botón— y por eso no lleva `targetDato`: si lo llevara, «Confirmar
+  // supuesto» dejaría de estar disponible (`DATO_OBRA_NO_ES_SUPUESTO`).
+  const tagCantidad = tagDeCantidadSupuesta(hallazgo.clave);
+  if (tagCantidad !== null) {
+    if (valores) {
+      for (const campo of Object.keys(valores)) {
+        if (campo !== CAMPO_CANTIDAD) return { ok: false, error: campoDesconocido(campo) };
+      }
+    }
+    const propuesto = camposEscritos(valores)[0]?.[1] ?? '';
+    return responderCantidadAbertura(
+      db,
+      hallazgo,
+      tagCantidad,
+      texto !== '' ? texto : propuesto,
+      notaLimpia,
+      actor,
+    );
   }
 
   // `camposDelTarget()` es el único lector válido del `target_ref`: las filas
@@ -759,6 +802,103 @@ async function responderDatoObra(
     actor,
     'respondido',
     conNota({ tipo: 'dato_obra', clave: dato.clave, valor }, nota),
+  );
+  await recomputarObra(obraId, { db });
+  return { ok: true };
+}
+
+export const CANTIDAD_SIN_VALOR =
+  'Escribí cuántas hay para responder la consulta, o confirmá el supuesto de una sola.';
+
+export const CANTIDAD_NO_ES_ENTERA =
+  'Cuántas hay es un número entero de unidades: media carpintería no existe. Escribí 1, 2, 3…';
+
+/**
+ * Responde la consulta de una **cantidad supuesta**
+ * (`aberturas.cantidad_planilla.<TAG>`): cuántas hay de una carpintería que la
+ * planilla lista y ninguna planta dibuja.
+ *
+ * ## El bug que esto arregla
+ *
+ * Hasta acá, escribir «2» en esta tarjeta cerraba la consulta con una **nota** y
+ * nada más. El hallazgo no lleva `target_ref` —el número no es un atributo de
+ * ninguna de las filas de la planilla, es un hecho del expediente— así que
+ * `responderHallazgo` caía al último camino, el de «guardar lo que se dijo sin
+ * inventarle un atributo a nadie», y el ítem seguía computando **una** unidad
+ * con su aviso. El arquitecto tipeó 1, 2 y 1 en Segurola 2580 y los tres
+ * números se perdieron: consulta cerrada, planilla igual, ninguna señal.
+ *
+ * Ahora la respuesta escribe el mismo dato de obra que escribe la pasada de
+ * conteo dirigido (`cantidad_abertura.<TAG>`), con `origen: 'explicito'` y
+ * `definido_por` = quien contestó: lo cargó una persona, así que le gana a
+ * cualquier conteo posterior y el pipeline no lo pisa.
+ *
+ * ## Por qué exige un entero
+ *
+ * `cantidadDeclarada` (`src/lib/rubros/aberturas.ts`) **ignora en silencio** un
+ * dato que no sea entero positivo, y con razón: emitir «2,5 u» en la planilla
+ * sería peor. Pero si el 2,5 se dejara escribir, la consulta quedaría cerrada,
+ * el dato guardado, el ítem en una unidad y nada lo diría — el mismo agujero
+ * del "0" por una puerta nueva. Se rechaza acá, con el texto citado, y la
+ * consulta sigue abierta.
+ */
+async function responderCantidadAbertura(
+  db: Db,
+  hallazgo: Hallazgo,
+  tag: string,
+  crudo: string,
+  nota: string | null,
+  actor: ActorBandeja,
+): Promise<ResultadoAccion> {
+  const texto = crudo.trim();
+  if (texto === '') return { ok: false, error: CANTIDAD_SIN_VALOR };
+
+  const numero = await parsearCantidad(texto);
+  if (numero === null || numero <= 0) return { ok: false, error: noEsUnaMedida(texto) };
+  if (!Number.isInteger(numero)) return { ok: false, error: CANTIDAD_NO_ES_ENTERA };
+
+  const obraId = hallazgo.obraId;
+  const clave = claveCantidadDeObra(tag);
+  const [previo] = await db
+    .select()
+    .from(datosObra)
+    .where(and(eq(datosObra.obraId, obraId), eq(datosObra.clave, clave)));
+
+  // P1 por origen declarado, igual que cualquier dato de obra que carga una
+  // persona: no se leyó en ninguna lámina, así que `fuentes_json` va vacío y el
+  // que responde queda en `definido_por`.
+  const fila = {
+    obraId,
+    clave,
+    valorJson: { valor: numero, unidad: 'u' as const },
+    origen: 'explicito' as const,
+    fuentesJson: [],
+    confianza: 1,
+    metodo: null,
+    definidoPor: actor.usuarioId,
+    updatedAt: new Date(),
+  };
+
+  if (previo) {
+    await db.update(datosObra).set(fila).where(eq(datosObra.id, previo.id));
+  } else {
+    await db.insert(datosObra).values(fila);
+  }
+
+  await auditar(obraId, actor, 'dato_obra_definido', `datos_obra:${clave}`, {
+    valor: { antes: previo?.valorJson.valor ?? null, despues: numero },
+    origen: { antes: previo?.origen ?? null, despues: 'explicito' },
+    tag,
+  });
+
+  // El orden de la regla 3: el dato, después el hallazgo, y recién ahí el
+  // recompute — que si no cerraría la consulta con su respuesta automática.
+  await cerrar(
+    db,
+    hallazgo,
+    actor,
+    'respondido',
+    conNota({ tipo: 'dato_obra', clave, valor: numero }, nota),
   );
   await recomputarObra(obraId, { db });
   return { ok: true };
@@ -1067,6 +1207,30 @@ export async function confirmarLote(
         propuesto === undefined
           ? { ok: false as const, error: '' }
           : await responderDatoObra(db, fila, dato, String(propuesto), notaLimpia, actor);
+      if (resultado.ok) confirmadas += 1;
+      else salteadas += 1;
+      continue;
+    }
+
+    // Y la cantidad de una carpintería tampoco es un campo de una entidad:
+    // confirmar lo que contó el conteo dirigido escribe el mismo dato de obra
+    // que escribiría el arquitecto tipeándolo. Sin esta rama el lote la
+    // salteaba en silencio y el botón decía «Confirmar seleccionadas (5)»
+    // para confirmar cuatro.
+    const tagCantidad = tagDeCantidadSupuesta(fila.clave);
+    if (tagCantidad !== null) {
+      const propuesto = propuesta.valores[CAMPO_CANTIDAD];
+      const resultado =
+        propuesto === undefined
+          ? { ok: false as const, error: '' }
+          : await responderCantidadAbertura(
+              db,
+              fila,
+              tagCantidad,
+              String(propuesto),
+              notaLimpia,
+              actor,
+            );
       if (resultado.ok) confirmadas += 1;
       else salteadas += 1;
       continue;
