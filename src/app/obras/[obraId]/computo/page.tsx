@@ -12,6 +12,14 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { VerificacionComputo } from '@/app/obras/[obraId]/computo/verificacion-ui';
+import {
+  ETIQUETA_FILTRO_CONFIANZA,
+  esFiltroConfianza,
+  FILTROS_CONFIANZA,
+  nivelDeConfianza,
+  pasaFiltroConfianza,
+  type FiltroConfianza,
+} from '@/components/planilla/confianza';
 import { escalaAsumidaDelItem, type LaminaDeFuente } from '@/components/planilla/escala-asumida';
 import { PlanillaRubro } from '@/components/planilla/planilla-rubro';
 import type { ItemPlanilla } from '@/components/planilla/planilla-rubro';
@@ -61,12 +69,15 @@ const ETIQUETA_ESTADO_RUBRO: Record<EstadoRubro, string> = {
 interface Vista {
   rubro: RubroId;
   origen: Origen | null;
+  /** La banda de confianza que se está mirando; `null` ⇒ todas. */
+  confianza: FiltroConfianza | null;
   verAnulados: boolean;
 }
 
 function enlace(obraId: string, vista: Vista): string {
   const query = new URLSearchParams({ rubro: vista.rubro });
   if (vista.origen) query.set('origen', vista.origen);
+  if (vista.confianza) query.set('confianza', vista.confianza);
   if (vista.verAnulados) query.set('anulados', '1');
   return `/obras/${obraId}/computo?${query.toString()}`;
 }
@@ -189,10 +200,20 @@ export default async function ComputoPage({
 
   const origenPedido = primerParametro(query.origen);
   const origen: Origen | null = esOrigen(origenPedido) ? origenPedido : null;
+  const confianzaPedida = primerParametro(query.confianza);
+  const confianza: FiltroConfianza | null = esFiltroConfianza(confianzaPedida)
+    ? confianzaPedida
+    : null;
   const verAnulados = primerParametro(query.anulados) === '1';
 
   const delRubro = filas.filter((fila) => fila.rubro === rubro);
   const anuladosDelRubro = delRubro.filter((fila) => fila.estado === 'anulado').length;
+  // Cuántos ítems del rubro piden una mirada: el número va en el chip, porque un
+  // filtro que no dice cuánto esconde no se usa. Sobre los activos: un ítem
+  // anulado ya salió del cómputo y no hay nada que revisarle.
+  const paraRevisarDelRubro = delRubro.filter(
+    (fila) => fila.estado === 'activo' && nivelDeConfianza(fila.confianza) === 'revisar',
+  ).length;
 
   /** Los códigos de las láminas que cita un ítem, sin repetir: van en el tooltip. */
   const nombrarLaminas = (fuentes: readonly Fuente[]): string[] => [
@@ -219,6 +240,7 @@ export default async function ComputoPage({
   const items: ItemPlanilla[] = delRubro
     .filter((fila) => (verAnulados ? true : fila.estado === 'activo'))
     .filter((fila) => (origen === null ? true : fila.origen === origen))
+    .filter((fila) => pasaFiltroConfianza(fila.confianza, confianza))
     .map((fila) => {
       const precio = fila.precioJson;
       return {
@@ -259,7 +281,7 @@ export default async function ComputoPage({
     rubro,
     ajustarHallazgosAlChecklist(consultas, await checklistEfectivo(db, estudio.id, rubro)),
   );
-  const vistaActual: Vista = { rubro, origen, verAnulados };
+  const vistaActual: Vista = { rubro, origen, confianza, verAnulados };
 
   const consultasDeVerificacion = consultas
     .filter((fila) => fila.estado === 'abierto' && esClaveDeVerificacion(fila.clave))
@@ -280,7 +302,7 @@ export default async function ComputoPage({
           return (
             <Link
               key={candidato}
-              href={enlace(obra.id, { rubro: candidato, origen, verAnulados })}
+              href={enlace(obra.id, { rubro: candidato, origen, confianza, verAnulados })}
               aria-current={activo ? 'page' : undefined}
               className={[
                 'inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors',
@@ -299,29 +321,58 @@ export default async function ComputoPage({
         })}
       </nav>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Origen</span>
-        <Chip href={enlace(obra.id, { ...vistaActual, origen: null })} activo={origen === null}>
-          Todos
-        </Chip>
-        {ORIGENES.map((candidato) => (
-          <Chip
-            key={candidato}
-            href={enlace(obra.id, { ...vistaActual, origen: candidato })}
-            activo={origen === candidato}
-          >
-            {ETIQUETA_ORIGEN[candidato]}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-20 shrink-0 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+            Origen
+          </span>
+          <Chip href={enlace(obra.id, { ...vistaActual, origen: null })} activo={origen === null}>
+            Todos
           </Chip>
-        ))}
+          {ORIGENES.map((candidato) => (
+            <Chip
+              key={candidato}
+              href={enlace(obra.id, { ...vistaActual, origen: candidato })}
+              activo={origen === candidato}
+            >
+              {ETIQUETA_ORIGEN[candidato]}
+            </Chip>
+          ))}
+        </div>
 
-        <span className="ml-2">
+        {/* El compañero del filtro de origen. Con el umbral en 0,50 entra al
+            cómputo lo que antes se iba a la bandeja, así que la revisión se
+            hace acá: esta fila es la que deja levantar de una sola vez todo lo
+            que hay que mirar antes de aprobar el rubro. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-20 shrink-0 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+            Confianza
+          </span>
           <Chip
-            href={enlace(obra.id, { ...vistaActual, verAnulados: !verAnulados })}
-            activo={verAnulados}
+            href={enlace(obra.id, { ...vistaActual, confianza: null })}
+            activo={confianza === null}
           >
-            {verAnulados ? 'Ocultar anulados' : `Ver anulados (${anuladosDelRubro})`}
+            Todas
           </Chip>
-        </span>
+          {FILTROS_CONFIANZA.map((candidato) => (
+            <Chip
+              key={candidato}
+              href={enlace(obra.id, { ...vistaActual, confianza: candidato })}
+              activo={confianza === candidato}
+            >
+              {ETIQUETA_FILTRO_CONFIANZA[candidato]} ({paraRevisarDelRubro})
+            </Chip>
+          ))}
+
+          <span className="ml-2">
+            <Chip
+              href={enlace(obra.id, { ...vistaActual, verAnulados: !verAnulados })}
+              activo={verAnulados}
+            >
+              {verAnulados ? 'Ocultar anulados' : `Ver anulados (${anuladosDelRubro})`}
+            </Chip>
+          </span>
+        </div>
       </div>
 
       <PlanillaRubro
@@ -331,6 +382,7 @@ export default async function ComputoPage({
         estadoRubro={estadoPorRubro.get(rubro) ?? 'borrador'}
         desperdicioDefaultPct={PLANTILLAS[rubro].desperdicioDefaultPct}
         items={items}
+        filtrada={origen !== null || confianza !== null}
         subtotal={subtotalRubro}
         bloqueantes={gate.bloqueantes}
         consultasAbiertas={
