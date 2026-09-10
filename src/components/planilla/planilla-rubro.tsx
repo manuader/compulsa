@@ -132,6 +132,14 @@ export interface PlanillaRubroProps {
   desperdicioDefaultPct: number;
   items: readonly ItemPlanilla[];
   /**
+   * `true` si la vista tiene puesto algún filtro (origen o confianza).
+   *
+   * Cambia una sola cosa, y es la que importa: el vacío. «Todavía no hay ítems
+   * computados» es mentira cuando el rubro tiene veinte y el filtro dejó cero,
+   * y manda a esperar un análisis que ya corrió.
+   */
+  filtrada: boolean;
+  /**
    * Lo que suman los ítems activos del rubro **que tienen precio**, ya
    * formateado, y cuántos quedaron sin él. `null` ⇒ ninguno tiene precio: la
    * fila de subtotal no se dibuja, porque un subtotal de nada es un cero que
@@ -159,6 +167,7 @@ export function PlanillaRubro({
   estadoRubro,
   desperdicioDefaultPct,
   items,
+  filtrada,
   subtotal,
   bloqueantes,
   consultasAbiertas,
@@ -295,7 +304,16 @@ export function PlanillaRubro({
           ilegibles. */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start">
         <div className="flex min-w-0 flex-col gap-3">
-          {items.length === 0 ? (
+          {items.length === 0 && filtrada ? (
+            <div className="rounded-lg border border-neutral-200 bg-white px-4 py-10 text-center">
+              <p className="text-sm font-medium text-neutral-900">
+                Ningún ítem de {nombreRubro.toLowerCase()} entra en este filtro.
+              </p>
+              <p className="mt-1 text-sm text-neutral-600">
+                Sacá el filtro de arriba para ver el rubro entero.
+              </p>
+            </div>
+          ) : items.length === 0 ? (
             <div className="rounded-lg border border-neutral-200 bg-white px-4 py-10 text-center">
               <p className="text-sm font-medium text-neutral-900">
                 Todavía no hay ítems computados en {nombreRubro.toLowerCase()}.

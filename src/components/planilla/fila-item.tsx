@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 
 import { anularItemAction, editarItemAction } from '@/app/obras/[obraId]/computo/actions';
+import { marcaDeConfianza } from '@/components/planilla/confianza';
 import { textoEscalaAsumida, type EscalaAsumida } from '@/components/planilla/escala-asumida';
 import type { PrecioPlanilla } from '@/components/planilla/precio';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
@@ -108,16 +109,6 @@ const TONO_ORIGEN: Record<Origen, BadgeTone> = {
   inferido: 'warn',
 };
 
-/**
- * La línea del «miralo», que ya no es la del gate.
- *
- * El gate del §11.b bajó a 0,50 (§3.1) y lo que queda entre 0,50 y 0,70 entra al
- * cómputo en vez de irse a la bandeja. Este 0,70 se queda donde está a propósito:
- * es exactamente la banda nueva, y marcarla es lo que hace que «se computa
- * marcado» signifique algo en la planilla.
- */
-const CONFIANZA_BAJA = 0.7;
-
 export interface FilaItemProps {
   obraId: string;
   item: ItemPlanilla;
@@ -178,6 +169,9 @@ export function FilaItem({ obraId, item, puedeEditar, laminaActiva, onVer }: Fil
   }
 
   const claseFila = item.anulado ? 'bg-neutral-50 text-neutral-400' : undefined;
+  // Qué badge lleva esta confianza lo decide `confianza.ts`, que se testea. Acá
+  // solo se pinta: la banda 0,50–0,69 entró al cómputo y hay que mirarla.
+  const marca = marcaDeConfianza(item.confianza);
 
   return (
     <>
@@ -197,6 +191,15 @@ export function FilaItem({ obraId, item, puedeEditar, laminaActiva, onVer }: Fil
               </span>
               {item.editado ? <Badge tone="info">Editado</Badge> : null}
               {item.anulado ? <Badge tone="neutral">Anulado</Badge> : null}
+              {/* El aviso de confianza va con la descripción y no solo en su
+                  columna: el ojo baja por esta columna cuando se revisa una
+                  planilla, y un número en la anteúltima celda se pasa de largo.
+                  Es la mitad del trato de bajar el umbral a 0,50. */}
+              {marca.etiqueta ? (
+                <Badge tone={marca.tono} title={marca.detalle ?? undefined}>
+                  {marca.etiqueta}
+                </Badge>
+              ) : null}
               {/* El aviso va acá y no en la bandeja porque acá está el número
                   que la escala asumida puede haber corrido. Lleva al visor de
                   esa lámina, que es donde se confirma o se corrige. */}
@@ -299,8 +302,11 @@ export function FilaItem({ obraId, item, puedeEditar, laminaActiva, onVer }: Fil
         </TableCell>
 
         <TableCell numeric>
-          <span className={item.confianza < CONFIANZA_BAJA ? 'text-amber-700' : undefined}>
-            {Math.round(item.confianza * 100)}%
+          <span
+            className={marca.nivel === 'revisar' ? 'font-medium text-amber-700' : undefined}
+            title={marca.detalle ?? undefined}
+          >
+            {marca.porcentaje}
           </span>
         </TableCell>
 
