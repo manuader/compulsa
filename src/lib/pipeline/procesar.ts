@@ -1893,6 +1893,17 @@ async function cerrarHallazgoEscala(
   db: Db,
   lamina: Lamina,
   respuesta: Record<string, string> = RESPUESTA_ESCALA_CONFIRMADA,
+  /**
+   * Quién lo cerró, cuando lo cerró una persona.
+   *
+   * Es lo que separa «lo cerró el análisis» de «lo cerró el arquitecto», y esa
+   * marca es la que mira `cerradaPorElAnalisis()` para decidir si una consulta
+   * puede volver a abrirse. Sin esto, la confirmación de escala desde el visor
+   * quedaba con la misma forma que un cierre del sistema: hoy es inofensivo
+   * solo porque `escalaConfiable` no vuelve nunca a `false`, y esa es una
+   * invariante de otro archivo que nadie prometió sostener.
+   */
+  resueltoPor: string | null = null,
 ): Promise<void> {
   const clave = claveEscala(lamina.id);
   const [previo] = await db
@@ -1910,7 +1921,7 @@ async function cerrarHallazgoEscala(
   // auditoría contando otra historia que la que pasó.
   await db
     .update(hallazgos)
-    .set({ estado: 'respondido', respuestaJson: { ...respuesta } })
+    .set({ estado: 'respondido', respuestaJson: { ...respuesta }, resueltoPor })
     .where(eq(hallazgos.id, previo.id));
   await auditarAgente(lamina.obraId, 'hallazgo_respondido', `hallazgos:${clave}`, {
     ...respuesta,
@@ -2391,7 +2402,9 @@ export async function actualizarLamina(
     // queda cerrada igual y con la misma auditoría. (Desde la bandeja la
     // consulta ya viene cerrada y esto es un no-op: `responderEscala` cierra
     // primero para que el pipeline no le pise la respuesta.)
-    await cerrarHallazgoEscala(db, previa);
+    // La confirma una persona desde el visor, así que queda con su nombre: una
+    // relectura posterior no puede reabrir lo que el arquitecto ya decidió.
+    await cerrarHallazgoEscala(db, previa, RESPUESTA_ESCALA_CONFIRMADA, actor.usuarioId);
   }
 
   const [actualizada] = await db.select().from(laminas).where(eq(laminas.id, laminaId));
