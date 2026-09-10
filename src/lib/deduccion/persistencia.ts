@@ -41,7 +41,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { getDb, type Db } from '@/db/client';
-import { deducciones, entidades, type Deduccion } from '@/db/schema';
+import { deducciones, entidades, type Deduccion, type Entidad } from '@/db/schema';
 import { registrarAuditoria } from '@/lib/audit';
 import { unirFuentes } from '@/lib/computo/presentacion';
 import { describirValor, enumerar, etiquetaCampo } from '@/lib/deduccion/motor';
@@ -264,6 +264,55 @@ async function preparar(
   return { db, deduccion };
 }
 
+/** Lo que quedó de escribir un dato en una entidad, listo para la auditoría. */
+export interface EscrituraEnEntidad {
+  /** `campo → { antes, despues }`, uno por valor escrito. */
+  diff: Record<string, unknown>;
+  /** Cuántas fuentes nuevas se le sumaron a la provenance de la entidad. */
+  fuentesAgregadas: number;
+}
+
+/**
+ * **El único camino por el que un dato deducido baja a `entidades`.**
+ *
+ * Lo comparten los dos porteros que escriben sin que el arquitecto tipee nada:
+ * `validarDeduccion` (acá abajo, un campo a la vez) y la **búsqueda dirigida**
+ * (`src/lib/pipeline/busqueda.ts`, que aplica ancho y alto juntos cuando la
+ * confianza alcanza, §3.1 de «el sistema ya lo sabe»). Que sea uno solo es lo
+ * que garantiza que las dos familias respeten la misma regla de P1: el dato y
+ * su provenance viajan juntos. Las fuentes de la lectura se **suman** a las de
+ * la entidad —sin duplicar lámina+bbox— así el visor puede mostrar de dónde
+ * salió el número aunque la entidad se dibuje en otra lámina.
+ *
+ * No decide nada: quién puede escribir, si el campo es deducible (RF-506) y si
+ * hay un valor cargado que no se puede pisar son chequeos **del llamador**, que
+ * es el que tiene el contexto para explicar por qué no. Acá solo se escribe, y
+ * vuelve el diff para que el llamador lo audite con su propio actor —el usuario
+ * que validó, o el pipeline.
+ */
+export async function escribirValoresEnEntidad(
+  db: Db,
+  entidad: Pick<Entidad, 'id' | 'atributosJson' | 'fuentesJson'>,
+  valores: Readonly<Record<string, number | string>>,
+  fuentes: readonly Fuente[],
+): Promise<EscrituraEnEntidad> {
+  const unidas = unirFuentes(entidad.fuentesJson, fuentes);
+  const atributos = { ...entidad.atributosJson };
+  const diff: Record<string, unknown> = {};
+
+  for (const [campo, valor] of Object.entries(valores)) {
+    diff[campo] = { antes: entidad.atributosJson[campo] ?? null, despues: valor };
+    atributos[campo] = valor;
+  }
+
+  await db
+    .update(entidades)
+    .set({ atributosJson: atributos, fuentesJson: unidas })
+    .where(eq(entidades.id, entidad.id));
+
+  return { diff, fuentesAgregadas: unidas.length - entidad.fuentesJson.length };
+}
+
 // ---------------------------------------------------------------------------
 // Núcleos
 // ---------------------------------------------------------------------------
@@ -301,23 +350,16 @@ export async function validarDeduccion(
     return { ok: false, error: conflictoDeValor(deduccion.campo, cargado, valor) };
   }
 
-  // P1: el dato y su provenance viajan juntos. Las fuentes de la deducción se
-  // suman a las de la entidad —sin duplicar lámina+bbox— así el visor puede
-  // mostrar de dónde salió el número aunque la entidad se dibuje en otra lámina.
-  const fuentes = unirFuentes(entidad.fuentesJson, deduccion.fuentesJson);
-  const sumadas = fuentes.length - entidad.fuentesJson.length;
-
-  await db
-    .update(entidades)
-    .set({
-      atributosJson: { ...entidad.atributosJson, [deduccion.campo]: valor },
-      fuentesJson: fuentes,
-    })
-    .where(eq(entidades.id, entidad.id));
+  const escritura = await escribirValoresEnEntidad(
+    db,
+    entidad,
+    { [deduccion.campo]: valor },
+    deduccion.fuentesJson,
+  );
 
   await auditar(deduccion.obraId, actor, 'entidad_actualizada', `entidades:${entidad.id}`, {
-    [deduccion.campo]: { antes: cargado ?? null, despues: valor },
-    fuentesAgregadas: sumadas,
+    ...escritura.diff,
+    fuentesAgregadas: escritura.fuentesAgregadas,
     via: 'deduccion',
     regla: deduccion.regla,
   });

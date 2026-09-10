@@ -72,6 +72,8 @@ export const FRASE_ACCION: Record<string, string> = {
   hallazgo_abierto: 'Se abrió una consulta',
   hallazgo_actualizado: 'Cambió una consulta',
   hallazgo_descartado: 'Descartó una consulta',
+  hallazgo_aplicado:
+    'Encontró en la documentación el dato que una consulta pedía y lo aplicó al cómputo',
   hallazgo_reabierto: 'Se reabrió una consulta porque el dato se fue',
   hallazgo_respondido: 'Respondió una consulta',
   hallazgo_sin_resultado: 'No encontró en la documentación el dato que una consulta pedía',
