@@ -347,8 +347,9 @@ export async function persistirResumen(db: Db, obraId: string): Promise<ResumenO
 
   // Orden estable de las entidades: sin esto el resumen dependería del orden en
   // que Postgres devuelva las filas, y el pin del test sería una casualidad.
+  const tipoPorLamina = new Map(filasLaminas.map((lamina) => [lamina.id, lamina.tipo]));
   const persistidas = filasEntidades
-    .map(comoEntidadPersistida)
+    .map((fila) => comoEntidadPersistida(fila, tipoPorLamina))
     .sort(
       (a, b) =>
         a.laminaId.localeCompare(b.laminaId) ||

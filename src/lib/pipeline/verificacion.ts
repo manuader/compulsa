@@ -162,6 +162,7 @@ async function segundaLectura(
       numeroPagina: laminas.numeroPagina,
       archivoRef: laminas.archivoRef,
       codigo: laminas.codigo,
+      tipo: laminas.tipo,
       textoExtraido: laminas.textoExtraido,
       documentoNombre: documentos.nombreArchivo,
     })
@@ -205,6 +206,9 @@ async function segundaLectura(
         ...detectada,
         id: idSintetico(lamina.id, detectada.tipo, detectada.nombre),
         laminaId: lamina.id,
+        // Misma regla que el recompute: la fila de una planilla no es una
+        // carpintería más. Sin esto la verificación acusaría un desvío inventado.
+        tipoLamina: lamina.tipo,
       });
     }
   }

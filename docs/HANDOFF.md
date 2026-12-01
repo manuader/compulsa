@@ -34,6 +34,9 @@ Las operativas viven en `CLAUDE.md` (raíz) y en los CLAUDE.md por módulo (`src
 
 ## 4. Qué cambió, sesión por sesión
 
+### Sesión 2026-08-26 — La planilla lista, no dibuja (rama `claude/cool-fermi-c238fc`)
+Con P6 integrada, la misma abertura aparecía como entidad en la planta y en la planilla de carpinterías y `aberturas.V2` contaba 2 para una sola ventana — el corralón cotizaría el doble. Criterio: la planilla **lista** la tipología, no dibuja; `cantNeta` cuenta solo entidades de láminas que dibujan (solo-planillas = 1) y la planilla sigue aportando provenance y confianza. Mecanismo: campo opcional `tipoLamina` en `EntidadPersistida`, poblado por los tres caminos que computan (`recomputarObra`, `persistirResumen`, `verificarComputo` — quien agregue un camino nuevo tiene que poblarlo, ver CLAUDE.md de computo). De paso se arreglaron dos roturas de build preexistentes de la rama: el núcleo y la clase exportados desde `conversaciones/actions.ts` (`'use server'`, violaba §5.7 — mudados a `compulsa/flujo.ts`) y dos helpers exportados desde el route del reporte. **Deuda detectada y NO resuelta:** el mismo doble conteo existe para tabiques/ambientes en planta+corte si se validan las deducciones de continuidad de ida y de vuelta (quedó chip de tarea con el contexto). Detalle: [SESSION-2026-08-26-aberturas-planilla.md](SESSION-2026-08-26-aberturas-planilla.md).
+
 ### Sesión 2026-08-26 — UI de gestión + estreno del provider real con obra verdadera
 Se agregó la gestión completa (eliminar documentos con recompute, archivar/editar/eliminar obras con type-to-confirm server-side, toggle archivadas, redirect auth, filenames de export distinguidos; núcleo en `src/lib/obras/gestion.ts`). En paralelo, el usuario activó su API key y subió una obra real de 25 láminas: los rótulos se leyeron bien y apareció el primer bug de producción — la gramática de structured outputs no garantiza largos de array y un bbox de 3 elementos tiraba la lámina entera; se arregló con schema de cable laxo + saneo por entidad (`sanearAnalisis`). Detalle: [SESSION-2026-08-26-gestion-y-provider-real.md](SESSION-2026-08-26-gestion-y-provider-real.md).
 
@@ -84,6 +87,7 @@ Orden: test → golden → build. Con agentes/procesos pesados activos en la má
 - **Bloqueado en humanos:** credenciales Supabase/Vercel (deploy), obras reales del colega con cómputo manual para el golden real, respuestas del §18 del PRD. (`ANTHROPIC_API_KEY` ya está activa y el provider real corre — queda arreglar el cache que pisa `ObraContexto` en reformas.)
 - **Paralelizar `procesarDocumento`** (hoy secuencial; 25 láminas reales se hacen largas) — cuidando la exclusión por lámina existente y el rate limit de la API.
 - **F1 (compulsa integrada)** según PRD §14.
+- **Dedup planta+corte para seco/gruesa/pintura:** el mismo elemento (tipo+nombre) dibujado en dos láminas se suma dos veces si ambas representaciones quedan completas (validar las deducciones de continuidad de ida y de vuelta lo dispara). Es decisión de producto — representación primaria y destino de los faltantes de la secundaria; probablemente parte del motor de reglas §11 (F2). Contexto en [SESSION-2026-08-26-aberturas-planilla.md](SESSION-2026-08-26-aberturas-planilla.md).
 
 ## 9. Mapa de documentos
 

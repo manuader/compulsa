@@ -63,7 +63,7 @@ import {
   previewRubroCore,
   previsualizarPresupuestoCore,
 } from '@/app/obras/[obraId]/compulsas/actions';
-import { cambiarEstadoContactoCore } from '@/app/obras/[obraId]/conversaciones/actions';
+import { cambiarEstadoContactoCore } from '@/lib/compulsa/flujo';
 
 import { createTestDb } from '../helpers/test-db';
 

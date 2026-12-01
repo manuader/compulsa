@@ -80,7 +80,7 @@ import {
 import { hallazgoInconsistencia } from '@/lib/hallazgos/taxonomia';
 import { esClaveDelMotor } from '@/lib/pipeline/claves';
 import { igualJson } from '@/lib/pipeline/json';
-import type { BBox, HallazgoDetectado, ItemComputo } from '@/types/domain';
+import type { BBox, HallazgoDetectado, ItemComputo, TipoLamina } from '@/types/domain';
 
 /** Nombre del actor de todas las escrituras del pipeline en `auditoria`. */
 export const ACTOR_PIPELINE = 'pipeline';
@@ -151,8 +151,17 @@ const BBOX_VACIO: BBox = [0, 0, 0, 0];
  * La tabla `entidades` no tiene columna `bbox`: el bbox vive en la primera
  * fuente (P1 — la entidad y su provenance son el mismo dato). El pipeline nunca
  * guarda una entidad sin fuente, así que el default es defensa, no un caso real.
+ *
+ * `tipoPorLamina` (laminaId → tipo de lámina) le da al motor el contexto de
+ * dónde salió cada entidad: sin él, las plantillas contarían la fila de una
+ * planilla como una carpintería más (ver `contarCarpinterias` en
+ * `rubros/aberturas.ts`). Los llamadores que computan lo pasan siempre; el que
+ * solo lista campos puede omitirlo.
  */
-export function comoEntidadPersistida(fila: typeof entidades.$inferSelect): EntidadPersistida {
+export function comoEntidadPersistida(
+  fila: typeof entidades.$inferSelect,
+  tipoPorLamina?: ReadonlyMap<string, TipoLamina | null>,
+): EntidadPersistida {
   return {
     id: fila.id,
     laminaId: fila.laminaId,
@@ -162,6 +171,9 @@ export function comoEntidadPersistida(fila: typeof entidades.$inferSelect): Enti
     confianza: fila.confianza,
     estadoReforma: fila.estadoReforma,
     atributos: fila.atributosJson,
+    ...(tipoPorLamina !== undefined
+      ? { tipoLamina: tipoPorLamina.get(fila.laminaId) ?? null }
+      : {}),
   };
 }
 
@@ -858,8 +870,11 @@ export async function recomputarObra(
     laminasResumen(db, obraId),
   ]);
 
+  // De qué tipo de lámina salió cada entidad: es lo que le permite al motor no
+  // contar como carpintería nueva la fila de una planilla (P6).
+  const tipoPorLamina = new Map(planos.map((plano) => [plano.id, plano.tipo]));
   const { entidades: persistidas, camposDeducidos, contradichas } = aplicarDeduccionesValidadas(
-    filas.map(comoEntidadPersistida),
+    filas.map((fila) => comoEntidadPersistida(fila, tipoPorLamina)),
     decididas,
   );
   const { items, hallazgos: detectados } = computarObra(

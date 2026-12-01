@@ -5,6 +5,11 @@
  * cotiza "3 × V2", no metros cuadrados. Sin ancho y alto no hay ítem — una
  * carpintería sin medidas no se puede fabricar ni cotizar —, va a la bandeja
  * como faltante bloqueante apuntando al campo que hay que completar.
+ *
+ * Las unidades se cuentan solo sobre las láminas que dibujan: la fila de una
+ * planilla de carpinterías es la misma abertura que la planta ya dibujó, no una
+ * más (ver `contarCarpinterias`). Sin esto, un expediente con planilla cotizaría
+ * cada carpintería dos veces.
  */
 import type { EntidadPersistida } from '@/lib/computo/engine';
 import { armarItem } from '@/lib/computo/presentacion';
@@ -48,6 +53,21 @@ function agregar(mapa: Map<string, EntidadPersistida[]>, clave: string, entidad:
   const grupo = mapa.get(clave);
   if (grupo) grupo.push(entidad);
   else mapa.set(clave, [entidad]);
+}
+
+/**
+ * Cuántas carpinterías hay en el grupo de un tag.
+ *
+ * Una planilla de carpinterías **lista** la tipología, no dibuja una unidad
+ * nueva: la V2 de la planilla es la misma V2 que la planta ya dibujó. Por eso
+ * cuentan solo las entidades dibujadas (planta, corte, vista, detalle, o lámina
+ * de tipo desconocido), y las filas de planilla aportan provenance y confianza
+ * pero no unidades. Si el tag solo aparece en planillas, la lista dice que la
+ * carpintería existe: cuenta una, sin importar en cuántas planillas figure.
+ */
+function contarCarpinterias(grupo: readonly EntidadPersistida[]): number {
+  const dibujadas = grupo.filter((entidad) => entidad.tipoLamina !== 'planilla').length;
+  return dibujadas > 0 ? dibujadas : 1;
 }
 
 export const plantillaAberturas = {
@@ -103,7 +123,7 @@ export const plantillaAberturas = {
           claveItem: `${RUBRO}.${tag}`,
           descripcion: descripcionDe(grupo[0]!, tag),
           unidad: 'u',
-          cantNeta: grupo.length,
+          cantNeta: contarCarpinterias(grupo),
           desperdicioPct: 0,
           compra: { tipo: 'medida' },
           entidades: grupo,
@@ -118,7 +138,7 @@ export const plantillaAberturas = {
           claveItem: `${RUBRO}.retiro.${tag}`,
           descripcion: `Retiro de ${tag}`,
           unidad: 'u',
-          cantNeta: grupo.length,
+          cantNeta: contarCarpinterias(grupo),
           desperdicioPct: 0,
           compra: { tipo: 'global' },
           entidades: grupo,

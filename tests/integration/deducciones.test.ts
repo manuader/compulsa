@@ -344,10 +344,12 @@ describe('validar una deducción', () => {
     expect(v2.atributosJson.altoM).toBe(1.1);
     expect(await laminasCitadas(v2.fuentesJson)).toEqual(['A-01', 'A-05']);
 
-    // 2) El ítem sale deducido y citando las dos láminas.
+    // 2) El ítem sale deducido y citando las dos láminas — y sigue siendo UNA
+    // ventana: la V2 de la planilla es la misma que la planta dibuja, no otra.
     const item = await itemPorClave('aberturas.V2');
     expect(item?.estado).toBe('activo');
     expect(item?.origen).toBe('deducido');
+    expect(item?.cantNeta).toBe(1);
     expect(item?.descripcion).toBe('Ventana V2 (1,50 × 1,10 m)');
     expect(await laminasCitadas(item!.fuentesJson)).toEqual(['A-01', 'A-05']);
 
@@ -404,7 +406,7 @@ describe('validar una deducción', () => {
     const item = await itemPorClave('aberturas.V2');
     expect(item?.estado).toBe('activo');
     expect(item?.origen).toBe('deducido');
-    expect(item?.cantNeta).toBe(2);
+    expect(item?.cantNeta).toBe(1); // planta + planilla = la misma V2, no dos
     expect(await gateDe('aberturas')).toEqual({ ok: true, bloqueantes: 0 });
   });
 

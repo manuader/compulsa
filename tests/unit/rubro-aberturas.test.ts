@@ -117,6 +117,88 @@ describe('plantilla aberturas: reglas de reforma', () => {
   });
 });
 
+describe('plantilla aberturas: la planilla lista, no dibuja', () => {
+  const enPlanta = abertura({ id: 'e20', laminaId: 'L1', tipoLamina: 'planta' });
+  const enPlanilla = abertura({
+    id: 'e21',
+    laminaId: 'L5',
+    tipoLamina: 'planilla',
+    bbox: [0.2, 0.7, 0.3, 0.04],
+    confianza: 0.8,
+  });
+
+  it('la abertura dibujada en la planta y listada en la planilla es UNA carpintería', () => {
+    const { items, hallazgos } = plantillaAberturas.computar([enPlanta, enPlanilla], 'nueva');
+
+    expect(hallazgos).toEqual([]);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.claveItem).toBe('aberturas.V2');
+    expect(items[0]!.cantNeta).toBe(1);
+    expect(items[0]!.cantCompra).toBe(1);
+    // La planilla no suma unidades pero sí provenance y confianza: el ítem
+    // cita las dos láminas y carga con la peor lectura.
+    expect(items[0]!.fuentes).toHaveLength(2);
+    expect(items[0]!.confianza).toBe(0.8);
+  });
+
+  it('dos instancias dibujadas más la fila de la planilla siguen siendo dos', () => {
+    const otraEnPlanta = abertura({
+      id: 'e22',
+      laminaId: 'L2',
+      tipoLamina: 'planta',
+      bbox: [0.6, 0.2, 0.05, 0.05],
+    });
+    const { items } = plantillaAberturas.computar([enPlanta, otraEnPlanta, enPlanilla], 'nueva');
+
+    expect(items).toHaveLength(1);
+    expect(items[0]!.cantNeta).toBe(2);
+    expect(items[0]!.fuentes).toHaveLength(3);
+  });
+
+  it('un tag que solo aparece en planillas cuenta una vez, no una por planilla', () => {
+    const otraPlanilla = abertura({
+      id: 'e23',
+      laminaId: 'L6',
+      tipoLamina: 'planilla',
+      bbox: [0.2, 0.5, 0.3, 0.04],
+    });
+    const { items } = plantillaAberturas.computar([enPlanilla, otraPlanilla], 'nueva');
+
+    expect(items).toHaveLength(1);
+    expect(items[0]!.cantNeta).toBe(1);
+    expect(items[0]!.fuentes).toHaveLength(2);
+  });
+
+  it('una entidad sin tipo de lámina conocido cuenta como dibujada', () => {
+    const sinTipo = abertura({ id: 'e24', laminaId: 'L9' });
+    const { items } = plantillaAberturas.computar([sinTipo, enPlanilla], 'nueva');
+
+    expect(items).toHaveLength(1);
+    expect(items[0]!.cantNeta).toBe(1);
+  });
+
+  it('el retiro también se deduplica contra la planilla', () => {
+    const demolerEnPlanta = abertura({
+      id: 'e25',
+      laminaId: 'L1',
+      tipoLamina: 'planta',
+      estadoReforma: 'demoler',
+    });
+    const demolerEnPlanilla = abertura({
+      id: 'e26',
+      laminaId: 'L5',
+      tipoLamina: 'planilla',
+      estadoReforma: 'demoler',
+      bbox: [0.2, 0.7, 0.3, 0.04],
+    });
+    const { items } = plantillaAberturas.computar([demolerEnPlanta, demolerEnPlanilla], 'reforma');
+
+    expect(items.map((i) => i.claveItem)).toEqual(['aberturas.retiro.V2']);
+    expect(items[0]!.cantNeta).toBe(1);
+    expect(items[0]!.fuentes).toHaveLength(2);
+  });
+});
+
 describe('computarObra: regla de oro de confianza (§11.b)', () => {
   it('un ítem con confianza menor a 0,7 no se emite: sale como consulta bloqueante', () => {
     const dudosa = abertura({ id: 'e7', bbox: [0.7, 0.1, 0.05, 0.05], confianza: 0.6 });

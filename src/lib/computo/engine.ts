@@ -18,7 +18,14 @@
 import { sanityChecks } from '@/lib/computo/sanity';
 import { hallazgoBajaConfianza, UMBRAL_CONFIANZA } from '@/lib/hallazgos/taxonomia';
 import { PLANTILLAS, type PlantillaRubro, type ResultadoComputo } from '@/lib/rubros/index';
-import type { EntidadDetectada, HallazgoDetectado, ItemComputo, RubroId, TipoObra } from '@/types/domain';
+import type {
+  EntidadDetectada,
+  HallazgoDetectado,
+  ItemComputo,
+  RubroId,
+  TipoLamina,
+  TipoObra,
+} from '@/types/domain';
 import { RUBROS } from '@/types/domain';
 
 /**
@@ -26,8 +33,17 @@ import { RUBROS } from '@/types/domain';
  * su identidad en la base y la lámina de la que salió. El motor necesita las
  * dos cosas: `laminaId` + `bbox` arman la `Fuente` de cada ítem (P1) e `id`
  * permite que un hallazgo apunte al campo exacto que hay que completar.
+ *
+ * `tipoLamina` es el tipo de la lámina de origen, cuando el llamador lo sabe:
+ * las plantillas lo usan para no contar dos veces lo que una lámina dibuja y
+ * otra solo lista (una planilla de carpinterías lista la V2 que la planta ya
+ * dibujó). Ausente o `null` se trata como lámina que dibuja.
  */
-export type EntidadPersistida = EntidadDetectada & { id: string; laminaId: string };
+export type EntidadPersistida = EntidadDetectada & {
+  id: string;
+  laminaId: string;
+  tipoLamina?: TipoLamina | null;
+};
 
 export type { ResultadoComputo };
 export { UMBRAL_CONFIANZA };

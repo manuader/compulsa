@@ -64,7 +64,7 @@ function problema(status: number, mensaje: string): Response {
 }
 
 /** `compulsa-casa-demo-seco-v1-2026-08-26.xlsx`. */
-export function nombreArchivoReporte(
+function nombreArchivoReporte(
   nombreObra: string,
   rubro: string,
   version: number,
@@ -75,7 +75,7 @@ export function nombreArchivoReporte(
 }
 
 /** `orden-compra-casa-demo-seco-v1-2026-08-26.pdf`. */
-export function nombreArchivoOrdenCompra(
+function nombreArchivoOrdenCompra(
   nombreObra: string,
   rubro: string,
   version: number,

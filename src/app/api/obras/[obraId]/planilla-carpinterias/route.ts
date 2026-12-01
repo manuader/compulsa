@@ -77,8 +77,10 @@ export async function GET(
 
   // La misma capa que usa el recompute: el dato validado vale aunque un
   // reanálisis lo haya borrado de `atributos_json`.
+  // Sin `tipoPorLamina`: esta pantalla lista campos entidad por entidad, no
+  // computa cantidades, así que el tipo de lámina de origen no cambia nada.
   const { entidades: aberturas, camposDeducidos } = aplicarDeduccionesValidadas(
-    filas.map(comoEntidadPersistida),
+    filas.map((fila) => comoEntidadPersistida(fila)),
     decididas,
   );
 

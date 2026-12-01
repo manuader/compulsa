@@ -8,6 +8,7 @@ El corazón del producto: motor de cómputo **puro** (sin I/O, sin DB, sin fetch
 - **P3/P4 — taxonomía estricta (§11):** todo dato requerido por el checklist de un rubro cae en exactamente una clase: `explicito` | `deducible` | `supuesto` | `existente` | `faltante`. Lo no resuelto genera un hallazgo, jamás un valor inventado. Confianza < 0.7 degrada a consulta (regla de oro b).
 - **Reforma:** entidades con `estadoReforma: 'existente'` **no se computan**; `'demoler'` computa solo demolición/retiro; `'nueva'` computa completo.
 - **Estructural/seguridad (RF-506):** cualquier dato de esa índole va a hallazgo `"consultar profesional competente"`, nunca a auto-cómputo.
+- **Una lámina que lista no suma unidades:** `EntidadPersistida.tipoLamina` (opcional; lo puebla quien lee de la base) le dice a la plantilla de qué tipo de lámina salió la entidad. Aberturas cuenta unidades solo sobre láminas que dibujan — la fila de una planilla de carpinterías es la misma abertura que la planta dibujó, no una más (`contarCarpinterias` en `rubros/aberturas.ts`). Quien llame a `computarObra` desde un camino nuevo tiene que poblar `tipoLamina` (ver `comoEntidadPersistida`), o el cómputo vuelve a contar doble. Pendiente conocido: el mismo problema existe para tabiques/ambientes planta+corte (ver deuda en el handoff).
 
 ## Estructura
 
