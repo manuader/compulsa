@@ -160,6 +160,8 @@ Orden: test → golden → build. Con agentes/procesos pesados activos en la má
 
 ## 8. Qué falta
 
+- **Una cantidad mal tipeada no se corrige desde la app.** Si el arquitecto responde «30» donde iba «3», la consulta queda `respondido`, el recompute no la reabre y «Para revisar» rechaza el dato porque lo escribió una persona (`definido_por != null`). Es el comportamiento de **todo** dato de obra manual, pero acá el número multiplica unidades a comprar, así que duele más. El arreglo natural es dejar editar un dato de obra propio, no reabrir la consulta.
+
 **El PRD está completo; lo que falta no es alcance, es contacto con la realidad.**
 
 - **Cerrar `feature/proponer`: falta la prueba con la obra real (SEG2580).** Es lo más urgente y no es opcional: la extracción de planillas —la causa raíz principal— **no tiene ni puede tener red de tests** (el prompt solo se ejercita contra la API real), y el criterio de éxito es que las medidas de FP01/FP02 lleguen **propuestas, no preguntadas**. El e2e en navegador **ya se corrió, 7/7**, y encontró dos roturas que la suite no veía. Los flecos menores diferidos están en el handoff efímero más nuevo, ítem por ítem.
